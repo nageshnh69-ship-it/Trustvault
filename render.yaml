@@ -1,0 +1,73 @@
+# Render blueprint for TrustVault.
+#
+# 1. Push this repository to a private GitHub repo.
+# 2. In Render: New -> Blueprint, select the repo.
+# 3. Fill in every `sync: false` secret in the dashboard.
+#
+# Storage: Render web-service disks are ephemeral on the free plan, so production
+# uses private S3-compatible storage. Set the S3_* values (AWS S3, Cloudflare R2,
+# Backblaze B2, MinIO, ...). If you attach a persistent disk instead, switch
+# STORAGE_DRIVER to "local" and set STORAGE_DIR to the mount path.
+
+databases:
+  - name: trustvault-db
+    databaseName: trustvault
+    user: trustvault
+    plan: free
+    region: singapore
+
+services:
+  - type: web
+    name: trustvault
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    autoDeploy: true
+    buildCommand: npm ci && npm run build
+    startCommand: npm run db:migrate && node prisma/seed.js && npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: COOKIE_SECURE
+        value: 'true'
+      - key: TRUST_PROXY
+        value: '1'
+      - key: DATABASE_URL
+        fromDatabase:
+          name: trustvault-db
+          property: connectionString
+
+      # --- Private object storage (required for production) -------------------
+      - key: STORAGE_DRIVER
+        value: s3
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_REGION
+        value: auto
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_FORCE_PATH_STYLE
+        value: 'false'
+
+      # --- Administrator bootstrap -------------------------------------------
+      # The seed is idempotent and never changes an existing password.
+      - key: ADMIN_EMAIL
+        value: admin@trustvault.local
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_NAME
+        value: TrustVault Admin
+
+      # --- Optional tuning ----------------------------------------------------
+      - key: SESSION_TTL_HOURS
+        value: '168'
+      - key: MAX_UPLOAD_BYTES
+        value: '26214400'
+      - key: RATE_LIMIT_DISABLED
+        value: 'false'

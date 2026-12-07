@@ -1,0 +1,14 @@
+node_modules
+client/node_modules
+client/dist
+.git
+.github
+storage
+.test-storage
+coverage
+.env
+.env.*
+*.log
+README.md
+THREATS.md
+PROMPTS.md
