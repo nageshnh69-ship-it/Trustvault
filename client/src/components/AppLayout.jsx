@@ -6,9 +6,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  ScrollText,
   ShieldCheck,
-  Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -86,12 +84,6 @@ function SidebarContent({ onNavigate }) {
             </p>
             <NavItem to="/admin" icon={ShieldCheck} onClick={onNavigate} end>
               Admin console
-            </NavItem>
-            <NavItem to="/admin?tab=audit" icon={ScrollText} onClick={onNavigate}>
-              Audit log
-            </NavItem>
-            <NavItem to="/admin?tab=users" icon={Users} onClick={onNavigate}>
-              Users
             </NavItem>
           </>
         ) : null}

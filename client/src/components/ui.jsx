@@ -47,7 +47,7 @@ export function Brand({ dark = false, compact = false, className }) {
           dark ? 'bg-emerald-500 text-ink-950' : 'bg-ink-950 text-emerald-400'
         )}
       >
-        <ShieldCheck className="h-5.5 w-5.5" strokeWidth={2.2} />
+        <ShieldCheck className="h-5 w-5" strokeWidth={2.2} />
         <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-emerald-400" />
       </div>
       <div className="leading-tight">
@@ -338,7 +338,7 @@ export function Modal({
         <div className="flex items-start gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
           {Icon ? (
             <span className={cx('mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl', tones[tone])}>
-              <Icon className="h-4.5 w-4.5" />
+              <Icon className="h-4 w-4" />
             </span>
           ) : null}
           <div className="min-w-0 flex-1">

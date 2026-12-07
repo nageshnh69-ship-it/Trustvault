@@ -46,11 +46,8 @@ export function AuthProvider({ children }) {
     try {
       await api('/auth/logout', { method: 'POST' });
     } catch (error) {
-      if (error.status === 401) {
-        await api('/auth/logout-invalid', { method: 'POST' }).catch(() => {});
-      } else {
-        throw error;
-      }
+      // An expired session is already logged out; anything else is a real failure.
+      if (error.status !== 401) throw error;
     } finally {
       setUser(null);
     }
