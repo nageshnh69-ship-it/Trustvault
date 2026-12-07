@@ -24,12 +24,14 @@ services:
     region: singapore
     branch: main
     autoDeploy: true
-    buildCommand: npm ci && npm run build
+    buildCommand: npm ci --include=dev && npm --prefix client ci --include=dev && npm run build
     startCommand: npm run db:migrate && node prisma/seed.js && npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: '22'
       - key: COOKIE_SECURE
         value: 'true'
       - key: TRUST_PROXY
