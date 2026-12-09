@@ -49,12 +49,6 @@ async function getTransporter() {
   return transporterPromise;
 }
 
-function appUrl(pathname) {
-  const base = (config.appOrigin || 'http://localhost:5173').replace(/\/+$/, '');
-  const path = pathname.startsWith('/') ? pathname : `/${pathname}`;
-  return `${base}${path}`;
-}
-
 function escapeHtml(value) {
   return String(value)
     .replace(/&/g, '&amp;')
@@ -109,18 +103,19 @@ async function sendMail({ to, subject, text, html }) {
   return { delivered: true, transport: 'smtp' };
 }
 
-async function sendPasswordResetEmail({ to, name, token }) {
-  const resetUrl = appUrl(`/reset-password?token=${encodeURIComponent(token)}`);
+async function sendPasswordResetEmail({ to, name, code }) {
   const safeName = escapeHtml(name || 'there');
-  const subject = 'Reset your TrustVault password';
+  const safeCode = escapeHtml(code);
+  const subject = 'Your TrustVault password reset code';
   const text = [
     `Hi ${name || 'there'},`,
     '',
     'We received a request to reset your TrustVault password.',
-    'Use the secure link below to choose a new password:',
-    resetUrl,
+    'Enter this 6-digit code in the app to choose a new password:',
     '',
-    'This link expires in 30 minutes and can be used only once.',
+    `    ${code}`,
+    '',
+    'The code expires in 10 minutes, can be used only once, and allows 5 attempts.',
     'If you did not request this, you can ignore this email. Your password will not change.',
   ].join('\n');
 
@@ -128,13 +123,9 @@ async function sendPasswordResetEmail({ to, name, token }) {
     <div style="font-family:Inter,Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a">
       <h2 style="margin:0 0 12px;color:#08111f">Reset your TrustVault password</h2>
       <p style="margin:0 0 16px;line-height:1.6">Hi ${safeName},</p>
-      <p style="margin:0 0 16px;line-height:1.6">We received a request to reset your TrustVault password. Use the secure button below to choose a new password.</p>
-      <p style="margin:24px 0">
-        <a href="${resetUrl}" style="display:inline-block;background:#059669;color:#ffffff;text-decoration:none;padding:12px 18px;border-radius:10px;font-weight:600">Reset password</a>
-      </p>
-      <p style="margin:0 0 12px;line-height:1.6;font-size:14px;color:#475569">This link expires in 30 minutes and can be used only once.</p>
-      <p style="margin:0 0 8px;line-height:1.6;font-size:14px;color:#475569">If the button does not work, copy this link:</p>
-      <p style="margin:0;word-break:break-all;font-size:13px;color:#0f766e">${escapeHtml(resetUrl)}</p>
+      <p style="margin:0 0 16px;line-height:1.6">We received a request to reset your TrustVault password. Enter this code in the app:</p>
+      <p style="margin:24px 0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:34px;font-weight:700;letter-spacing:0.28em;color:#047857">${safeCode}</p>
+      <p style="margin:0 0 12px;line-height:1.6;font-size:14px;color:#475569">The code expires in 10 minutes, can be used only once, and allows 5 attempts.</p>
       <p style="margin:24px 0 0;line-height:1.6;font-size:13px;color:#64748b">If you did not request this, you can ignore this email. Your password will remain unchanged.</p>
     </div>
   `;
@@ -142,17 +133,19 @@ async function sendPasswordResetEmail({ to, name, token }) {
   return sendMail({ to, subject, text, html });
 }
 
-async function sendVerificationEmail({ to, name, token }) {
-  const verifyUrl = appUrl(`/verify-email?token=${encodeURIComponent(token)}`);
+async function sendVerificationEmail({ to, name, code }) {
   const safeName = escapeHtml(name || 'there');
+  const safeCode = escapeHtml(code);
   const subject = 'Verify your TrustVault email address';
   const text = [
     `Hi ${name || 'there'},`,
     '',
-    'Confirm your email address to finish securing your TrustVault account:',
-    verifyUrl,
+    'Confirm your email address to finish securing your TrustVault account.',
+    'Enter this 6-digit code in the app:',
     '',
-    'This link expires in 24 hours and can be used only once.',
+    `    ${code}`,
+    '',
+    'The code expires in 10 minutes, can be used only once, and allows 5 attempts.',
     'If you did not create a TrustVault account, you can ignore this email.',
   ].join('\n');
 
@@ -160,13 +153,9 @@ async function sendVerificationEmail({ to, name, token }) {
     <div style="font-family:Inter,Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a">
       <h2 style="margin:0 0 12px;color:#08111f">Verify your TrustVault email</h2>
       <p style="margin:0 0 16px;line-height:1.6">Hi ${safeName},</p>
-      <p style="margin:0 0 16px;line-height:1.6">Confirm your email address to finish securing your TrustVault account.</p>
-      <p style="margin:24px 0">
-        <a href="${verifyUrl}" style="display:inline-block;background:#059669;color:#ffffff;text-decoration:none;padding:12px 18px;border-radius:10px;font-weight:600">Verify email</a>
-      </p>
-      <p style="margin:0 0 12px;line-height:1.6;font-size:14px;color:#475569">This link expires in 24 hours and can be used only once.</p>
-      <p style="margin:0 0 8px;line-height:1.6;font-size:14px;color:#475569">If the button does not work, copy this link:</p>
-      <p style="margin:0;word-break:break-all;font-size:13px;color:#0f766e">${escapeHtml(verifyUrl)}</p>
+      <p style="margin:0 0 16px;line-height:1.6">Confirm your email address to finish securing your TrustVault account. Enter this code in the app:</p>
+      <p style="margin:24px 0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:34px;font-weight:700;letter-spacing:0.28em;color:#047857">${safeCode}</p>
+      <p style="margin:0 0 12px;line-height:1.6;font-size:14px;color:#475569">The code expires in 10 minutes, can be used only once, and allows 5 attempts.</p>
     </div>
   `;
 
@@ -174,7 +163,6 @@ async function sendVerificationEmail({ to, name, token }) {
 }
 
 module.exports = {
-  appUrl,
   sendPasswordResetEmail,
   sendVerificationEmail,
   getOutbox,

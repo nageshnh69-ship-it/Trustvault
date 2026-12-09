@@ -9,14 +9,14 @@ const {
 } = require('./helpers');
 const { getOutbox } = require('../src/services/mailer');
 
-function tokenFromEmail(email, pathname) {
-  const pattern = new RegExp(`${pathname.replace(/\//g, '\\/')}\\?token=([^\\s<"]+)`);
+function codeFromEmail(email) {
   const messages = getOutbox().filter((message) => message.to === email);
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const match = messages[index].text.match(pattern);
-    if (match) return decodeURIComponent(match[1]);
+    // Emails render the code on its own line, padded by whitespace.
+    const match = messages[index].text.match(/\n\s*(\d{6})\s*\n/);
+    if (match) return match[1];
   }
-  throw new Error(`No ${pathname} link was emailed to ${email}`);
+  throw new Error(`No 6-digit code was emailed to ${email}`);
 }
 
 async function actionsFor(userId) {
@@ -28,21 +28,21 @@ async function actionsFor(userId) {
 }
 
 describe('Email verification and password reset', () => {
-  test('registration emails a one-time verification link that marks the address verified', async () => {
+  test('registration emails a single-use verification code that marks the address verified', async () => {
     const { user, email } = await registerUser({ name: 'Verify Me' });
 
     expect(user.emailVerifiedAt).toBeNull();
-    const token = tokenFromEmail(email, '/verify-email');
+    const code = codeFromEmail(email);
 
-    const verify = await request(app).post('/api/auth/verify-email').send({ token });
+    const verify = await request(app).post('/api/auth/verify-email').send({ email, code });
     expect(verify.status).toBe(200);
     expect(verify.body.user.emailVerifiedAt).toBeTruthy();
 
     const stored = await prisma.user.findUnique({ where: { id: user.id } });
     expect(stored.emailVerifiedAt).toBeInstanceOf(Date);
 
-    // A token can only be used once.
-    const replay = await request(app).post('/api/auth/verify-email').send({ token });
+    // A code can only be used once.
+    const replay = await request(app).post('/api/auth/verify-email').send({ email, code });
     expect(replay.status).toBe(400);
 
     const actions = await actionsFor(user.id);
@@ -50,7 +50,7 @@ describe('Email verification and password reset', () => {
     expect(actions).toContain('USER_EMAIL_VERIFIED');
   });
 
-  test('password reset always responds generically and stores only hashed tokens', async () => {
+  test('password reset always responds generically and stores only hashed codes', async () => {
     const unknown = await request(app)
       .post('/api/auth/forgot-password')
       .send({ email: uniqueEmail('ghost') });
@@ -62,12 +62,13 @@ describe('Email verification and password reset', () => {
     expect(known.status).toBe(200);
     expect(known.body.message).toBe(unknown.body.message);
 
-    const token = tokenFromEmail(email, '/reset-password');
+    const code = codeFromEmail(email);
     const record = await prisma.passwordResetToken.findFirst({ where: { userId: user.id } });
     expect(record).toBeTruthy();
-    expect(record.tokenHash).not.toBe(token);
-    expect(record.tokenHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(record.codeHash).not.toBe(code);
+    expect(record.codeHash).toMatch(/^\$2[aby]\$10\$/);
     expect(record.usedAt).toBeNull();
+    expect(record.attempts).toBe(0);
   });
 
   test('resetting a password revokes sessions, rotates the credential and is single use', async () => {
@@ -75,11 +76,11 @@ describe('Email verification and password reset', () => {
     const oldCookie = setCookie[0];
 
     await request(app).post('/api/auth/forgot-password').send({ email });
-    const token = tokenFromEmail(email, '/reset-password');
+    const code = codeFromEmail(email);
 
     const reset = await request(app)
       .post('/api/auth/reset-password')
-      .send({ token, password: 'BrandNewPassw0rd!2026' });
+      .send({ email, code, password: 'BrandNewPassw0rd!2026' });
     expect(reset.status).toBe(200);
     expect(String(reset.headers['set-cookie'])).toContain('tv_session=;');
 
@@ -97,7 +98,7 @@ describe('Email verification and password reset', () => {
 
     const reuse = await request(app)
       .post('/api/auth/reset-password')
-      .send({ token, password: 'YetAnotherPassw0rd!1' });
+      .send({ email, code, password: 'YetAnotherPassw0rd!1' });
     expect(reuse.status).toBe(400);
 
     const actions = await actionsFor(user.id);
@@ -105,10 +106,12 @@ describe('Email verification and password reset', () => {
     expect(actions).toContain('USER_PASSWORD_RESET');
   });
 
-  test('expired reset and verification tokens are rejected', async () => {
+  test('expired reset and verification codes are rejected', async () => {
     const { user, email } = await registerUser();
+    const verifyCode = codeFromEmail(email);
+
     await request(app).post('/api/auth/forgot-password').send({ email });
-    const resetToken = tokenFromEmail(email, '/reset-password');
+    const resetCode = codeFromEmail(email);
 
     await prisma.passwordResetToken.updateMany({
       where: { userId: user.id },
@@ -117,34 +120,62 @@ describe('Email verification and password reset', () => {
 
     const reset = await request(app)
       .post('/api/auth/reset-password')
-      .send({ token: resetToken, password: 'TooLatePassw0rd!1' });
+      .send({ email, code: resetCode, password: 'TooLatePassw0rd!1' });
     expect(reset.status).toBe(400);
 
-    const verifyToken = tokenFromEmail(email, '/verify-email');
     await prisma.emailVerificationToken.updateMany({
       where: { userId: user.id },
       data: { expiresAt: new Date(Date.now() - 60_000) },
     });
-    const verify = await request(app).post('/api/auth/verify-email').send({ token: verifyToken });
+    const verify = await request(app).post('/api/auth/verify-email').send({ email, code: verifyCode });
     expect(verify.status).toBe(400);
   });
 
-  test('weak new passwords are rejected without consuming the reset token', async () => {
+  test('a code is locked after five wrong attempts', async () => {
+    const { user, email } = await registerUser();
+    const code = codeFromEmail(email);
+    const wrong = code === '000000' ? '111111' : '000000';
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const rejected = await request(app)
+        .post('/api/auth/verify-email')
+        .send({ email, code: wrong });
+      expect(rejected.status).toBe(400);
+    }
+
+    const record = await prisma.emailVerificationToken.findFirst({ where: { userId: user.id } });
+    expect(record.attempts).toBe(5);
+
+    // The correct code no longer works once the attempt cap is reached.
+    const locked = await request(app).post('/api/auth/verify-email').send({ email, code });
+    expect(locked.status).toBe(400);
+
+    // Requesting a fresh code restores access.
+    await request(app).post('/api/auth/resend-verification').send({ email });
+    const freshCode = codeFromEmail(email);
+    const verified = await request(app)
+      .post('/api/auth/verify-email')
+      .send({ email, code: freshCode });
+    expect(verified.status).toBe(200);
+  });
+
+  test('weak new passwords are rejected without consuming the reset code', async () => {
     const { user, email } = await registerUser();
     await request(app).post('/api/auth/forgot-password').send({ email });
-    const token = tokenFromEmail(email, '/reset-password');
+    const code = codeFromEmail(email);
 
     const weak = await request(app)
       .post('/api/auth/reset-password')
-      .send({ token, password: 'short1' });
+      .send({ email, code, password: 'short1' });
     expect(weak.status).toBe(400);
     expect(weak.body.error.code).toBe('VALIDATION_ERROR');
 
     const record = await prisma.passwordResetToken.findFirst({ where: { userId: user.id } });
     expect(record.usedAt).toBeNull();
+    expect(record.attempts).toBe(0);
   });
 
-  test('resend verification is generic and does not issue tokens for verified accounts', async () => {
+  test('resend verification is generic and does not issue codes for verified accounts', async () => {
     const { user, email } = await registerUser();
     await prisma.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
 
@@ -160,14 +191,14 @@ describe('Email verification and password reset', () => {
     expect(unknown.body.message).toBe(res.body.message);
   });
 
-  test('production never writes reset tokens to logs when SMTP is missing', async () => {
+  test('production never writes reset codes to logs when SMTP is missing', async () => {
     const config = require('../src/config');
     const { sendPasswordResetEmail } = require('../src/services/mailer');
     const original = config.isProduction;
     config.isProduction = true;
     try {
       await expect(
-        sendPasswordResetEmail({ to: 'someone@example.com', name: 'Someone', token: 'do-not-log-me' })
+        sendPasswordResetEmail({ to: 'someone@example.com', name: 'Someone', code: '123456' })
       ).rejects.toThrow(/SMTP/i);
       expect(getOutbox()).toHaveLength(0);
     } finally {
@@ -175,7 +206,7 @@ describe('Email verification and password reset', () => {
     }
   });
 
-  test('enforcing verified email blocks login until the link is opened', async () => {
+  test('enforcing verified email blocks login until the code is entered', async () => {
     const config = require('../src/config');
     const original = config.email.requireVerification;
     config.email.requireVerification = true;
@@ -188,8 +219,8 @@ describe('Email verification and password reset', () => {
       expect(blocked.status).toBe(403);
       expect(blocked.body.error.message).toMatch(/verify your email/i);
 
-      const token = tokenFromEmail(email, '/verify-email');
-      const verify = await request(app).post('/api/auth/verify-email').send({ token });
+      const code = codeFromEmail(email);
+      const verify = await request(app).post('/api/auth/verify-email').send({ email, code });
       expect(verify.status).toBe(200);
 
       const allowed = await request(app).post('/api/auth/login').send({ email, password });

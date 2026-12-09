@@ -95,11 +95,11 @@ export default function AuthPage({ mode = 'login' }) {
         const result = await register(name.trim(), email.trim(), password);
         if (result && result.pending) {
           setNotice(
-            'Account created. Check your email and open the verification link before signing in.'
+            'Account created. Check your email for a 6-digit verification code before signing in.'
           );
-          toast.success('Verification email sent.');
+          toast.success('Verification code sent.');
         } else {
-          toast.success('Account created. Check your email for a verification link.');
+          toast.success('Account created. Check your email for a verification code.');
           navigate('/', { replace: true });
         }
       } else {
@@ -121,7 +121,7 @@ export default function AuthPage({ mode = 'login' }) {
     setError('');
     setNotice('');
     if (!email.trim()) {
-      setError('Enter your email address first, then request a new verification link.');
+      setError('Enter your email address first, then request a new verification code.');
       return;
     }
     setResendBusy(true);
@@ -130,9 +130,9 @@ export default function AuthPage({ mode = 'login' }) {
         method: 'POST',
         body: { email: email.trim() },
       });
-      setNotice(res?.message || 'If the account is unverified, a new link has been sent.');
+      setNotice(res?.message || 'If the account is unverified, a new code has been sent.');
     } catch (err) {
-      setError(err.message || 'Could not send verification link.');
+      setError(err.message || 'Could not send verification code.');
     } finally {
       setResendBusy(false);
     }
@@ -333,7 +333,7 @@ export default function AuthPage({ mode = 'login' }) {
                     disabled={resendBusy}
                     className="text-xs font-medium text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline disabled:opacity-60"
                   >
-                    {resendBusy ? 'Sending verification link…' : 'Need a new verification email?'}
+                    {resendBusy ? 'Sending verification code…' : 'Need a new verification email?'}
                   </button>
                 </div>
               ) : null}

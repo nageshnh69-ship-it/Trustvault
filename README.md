@@ -87,8 +87,9 @@ Edit `.env` and set at minimum:
 ```ini
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/trustvault?schema=public
 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/trustvault_test?schema=public
-ADMIN_EMAIL=admin@trustvault.local
-ADMIN_PASSWORD=ChangeMe!2026
+# Optional: only needed if you want a seeded administrator account.
+# ADMIN_EMAIL=admin@trustvault.local
+# ADMIN_PASSWORD=ChangeMe!2026
 ```
 
 Create both databases:
@@ -98,19 +99,21 @@ createdb trustvault
 createdb trustvault_test
 ```
 
-Email is optional locally. Without `SMTP_HOST`, verification and password-reset links are printed to
-the API console (`event: email.preview`) so the flows remain testable offline. Set the `SMTP_*` and
-`EMAIL_FROM` variables to deliver real mail (see [Environment variables](#environment-variables)).
+Email is optional locally. Without `SMTP_HOST`, verification and password-reset 6-digit codes are
+printed to the API console (`event: email.preview`) so the flows remain testable offline. Set the
+`SMTP_*` and `EMAIL_FROM` variables to deliver real mail (see
+[Environment variables](#environment-variables)).
 
-### 3. Migrate and seed
+### 3. Migrate and (optionally) seed
 
 ```bash
 npm run db:migrate   # applies prisma/migrations
-npm run db:seed      # creates/promotes the administrator from ADMIN_* env vars
+npm run db:seed      # optional: creates/promotes an administrator from ADMIN_* env vars
 ```
 
-The seed is idempotent. It never changes an existing account's password; it only promotes an
-existing account to `ADMIN` (and audits that change).
+The seed is idempotent and is skipped when `ADMIN_EMAIL` / `ADMIN_PASSWORD` are unset. It never
+changes an existing account's password; it only promotes an existing account to `ADMIN` (and audits
+that change). Most deployments can simply register a normal account instead.
 
 ### 4. Run
 
@@ -134,8 +137,9 @@ exists.
 
 ### 5. Sign in
 
-Use the credentials from `ADMIN_EMAIL` / `ADMIN_PASSWORD`, or register a normal account at
-`/register`. Change the seeded password before deploying anywhere public.
+Register a normal account at `/register`, verify the address with the 6-digit code emailed to you,
+and sign in. An administrator account is optional; if you seeded one, use its `ADMIN_EMAIL` /
+`ADMIN_PASSWORD`. Change any seeded password before deploying anywhere public.
 
 ---
 
@@ -147,7 +151,7 @@ Use the credentials from `ADMIN_EMAIL` / `ADMIN_PASSWORD`, or register a normal 
 | `PORT` | `4000` | HTTP port. Render injects its own. |
 | `DATABASE_URL` | — (required) | PostgreSQL connection string used by Prisma. |
 | `TEST_DATABASE_URL` | — | Dedicated `*_test` database. Tests refuse to run against a non-test database. |
-| `APP_ORIGIN` | `http://localhost:5173` | Primary browser origin; also used to build reset/verification links. Falls back to `RENDER_EXTERNAL_URL`. |
+| `APP_ORIGIN` | `http://localhost:5173` | Primary browser origin used for CORS and same-origin checks. Falls back to `RENDER_EXTERNAL_URL`. |
 | `ALLOWED_ORIGINS` | — | Extra comma-separated origins allowed by CORS. |
 | `RENDER_EXTERNAL_URL` | — | Automatically added to allowed origins when present. |
 | `COOKIE_SECURE` | `true` in production | Send the session cookie only over HTTPS. |
@@ -157,13 +161,13 @@ Use the credentials from `ADMIN_EMAIL` / `ADMIN_PASSWORD`, or register a normal 
 | `STORAGE_DIR` | `./storage` | Local storage root, resolved outside the web root. |
 | `MAX_UPLOAD_BYTES` | `26214400` (25 MB) | Multer and validation limit. |
 | `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` | — | S3-compatible private storage. Required when `STORAGE_DRIVER=s3`. |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | — | Account created/promoted by `npm run db:seed`. Password must be ≥ 12 chars. |
-| `SMTP_HOST` | — | SMTP server for verification and password-reset email. When empty, links are logged to the console (development only). |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | — | Optional account created/promoted by `npm run db:seed`. Leave unset to run without an admin account. Password must be ≥ 12 chars. |
+| `SMTP_HOST` | — | SMTP server for verification and password-reset codes. When empty, codes are logged to the console (development only). |
 | `SMTP_PORT` | `587` | SMTP port. |
 | `SMTP_SECURE` | `false` | Use implicit TLS (`true` for port 465). |
 | `SMTP_USER`, `SMTP_PASS` | — | SMTP credentials, if the provider requires them. |
 | `EMAIL_FROM` | `TrustVault <no-reply@trustvault.local>` | Sender address. Must be authorised by your mail provider. |
-| `REQUIRE_EMAIL_VERIFICATION` | `false` | When `true`, sign-in is blocked until the emailed verification link is opened. |
+| `REQUIRE_EMAIL_VERIFICATION` | `false` | When `true`, sign-in is blocked until the emailed 6-digit verification code is entered. |
 | `TRUST_PROXY` | `1` in production | Trust the first reverse-proxy hop (needed for correct `req.protocol`). |
 | `RATE_LIMIT_DISABLED` | `false` | Disable rate limits (tests set this automatically). |
 
@@ -182,7 +186,7 @@ Use the credentials from `ADMIN_EMAIL` / `ADMIN_PASSWORD`, or register a normal 
 | `npm run start` | Run the production server. |
 | `npm run db:migrate` | Apply committed migrations (`prisma migrate deploy`). |
 | `npm run db:migrate:dev` | Create a new migration during development. |
-| `npm run db:seed` | Create/promote the administrator. |
+| `npm run db:seed` | Optionally create/promote an administrator (skipped without `ADMIN_*`). |
 | `npm run db:reset` | Reset the database (development only). |
 | `npm test` | Jest + Supertest against `TEST_DATABASE_URL`. |
 | `npm run test:watch` | Watch mode. |
@@ -205,7 +209,7 @@ src/
   routes/auth.js             register, login, logout, me, email verification, password reset
   routes/documents.js        list, upload, detail, view, download, delete, shares, audit
   routes/admin.js            stats, users, documents, global audit, chain verify
-  services/auth.js           bcrypt, session tokens, one-time reset/verification tokens, cookies
+  services/auth.js           bcrypt, session tokens, hashed one-time email codes, cookies
   services/mailer.js         SMTP delivery + console preview fallback
   services/document-access.js  central authorisation + row locking
   services/audit.js          hash chain append + verification
@@ -215,7 +219,7 @@ src/
 prisma/
   schema.prisma              data model
   migrations/                committed SQL, including DB-level invariants
-  seed.js                    administrator bootstrap
+  seed.js                    optional administrator bootstrap
 scripts/verify-audit.js      independent chain verifier
 tests/                       Jest + Supertest suites (G1–G5 and hardening)
 ```
@@ -224,8 +228,8 @@ tests/                       Jest + Supertest suites (G1–G5 and hardening)
 
 - `User` — `USER` or `ADMIN`, bcrypt password hash, optional `email_verified_at`.
 - `Session` — SHA-256 hash of a 256-bit random token, expiry, IP/user agent.
-- `PasswordResetToken` — SHA-256 hash of a single-use token, 30-minute expiry, `used_at`, requester IP.
-- `EmailVerificationToken` — SHA-256 hash of a single-use token, 24-hour expiry, `used_at`.
+- `PasswordResetToken` — bcrypt hash of a single-use 6-digit code, 10-minute expiry, `used_at`, attempt counter, requester IP.
+- `EmailVerificationToken` — bcrypt hash of a single-use 6-digit code, 10-minute expiry, `used_at`, attempt counter.
 - `Document` — owner, original name, storage key, MIME, size, SHA-256, soft-delete fields.
 - `Share` — `(document, user, permission)` with `revoked_at` history. A **partial unique index**
   guarantees at most one active share per document/recipient.
@@ -242,18 +246,19 @@ All endpoints are JSON unless noted. Authentication is a cookie; there are no be
 
 | Method | Path | Notes |
 |--------|------|-------|
-| `POST` | `/api/auth/register` | `{name,email,password}`. Password ≥ 12 chars, letter + number. Role is always `USER`. Emails a verification link. |
+| `POST` | `/api/auth/register` | `{name,email,password}`. Password ≥ 12 chars, letter + number. Role is always `USER`. Emails a 6-digit verification code. |
 | `POST` | `/api/auth/login` | Generic error for unknown account or wrong password. Returns `403` if verification is required and pending. |
 | `POST` | `/api/auth/logout` | Destroys the server-side session. |
 | `GET` | `/api/auth/me` | Current user, including `emailVerifiedAt`. |
-| `POST` | `/api/auth/forgot-password` | `{email}`. Always returns the same generic response; emails a single-use reset link if the account exists. |
-| `POST` | `/api/auth/reset-password` | `{token,password}`. Consumes the token, rotates the password, marks the email verified and revokes every session. |
-| `POST` | `/api/auth/verify-email` | `{token}`. Marks the address verified and consumes the token. |
-| `POST` | `/api/auth/resend-verification` | `{email}`. Generic response; issues a new link only for unverified accounts. |
+| `POST` | `/api/auth/forgot-password` | `{email}`. Always returns the same generic response; emails a single-use reset code if the account exists. |
+| `POST` | `/api/auth/reset-password` | `{email,code,password}`. Consumes the code, rotates the password, marks the email verified and revokes every session. |
+| `POST` | `/api/auth/verify-email` | `{email,code}`. Marks the address verified and consumes the code. |
+| `POST` | `/api/auth/resend-verification` | `{email}`. Generic response; issues a new code only for unverified accounts. |
 
-Password reset and verification links point at the SPA routes `/reset-password?token=…` and
-`/verify-email?token=…`. Only the SHA-256 hash of each token is stored, and a token is marked used
-inside the same transaction that changes the account.
+Verification and reset emails contain a 6-digit code that is entered on the SPA route
+`/verify-email` or `/reset-password?email=…`. Only a bcrypt hash of each code is stored. Codes expire
+after 10 minutes, allow at most 5 attempts, and are marked used inside the same transaction that
+changes the account.
 
 ### Documents
 
@@ -377,13 +382,14 @@ Upload validation:
   Cross-site `Sec-Fetch-Site` requests are rejected.
 - Login responses and errors are deliberately uniform, and a dummy bcrypt comparison equalises
   timing for unknown accounts.
-- Password reset and verification tokens are 256-bit random values. Only their SHA-256 hash is
-  stored; each is single-use, expires (30 min / 24 h), and older links are invalidated when a new
-  one is issued. A successful reset revokes all sessions and marks the email verified.
+- Email verification and password reset use a single-use 6-digit code. Only a bcrypt hash of the
+  code is stored; each code expires after 10 minutes, allows at most 5 attempts, and older codes are
+  invalidated when a new one is issued. A successful reset revokes all sessions and marks the email
+  verified.
 - Forgot-password and resend-verification always return the same message whether or not an account
   exists, and mail delivery is not awaited by the HTTP response so timing does not leak existence.
 - When `REQUIRE_EMAIL_VERIFICATION=true`, registration issues no session and login returns `403`
-  until the emailed link is opened.
+  until the emailed code is entered.
 - Rate limits: 600 requests / 15 min per IP globally, 20 / 15 min for login, registration and the
   password-reset/verification endpoints.
 - Helmet sets CSP, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, and the server hides
@@ -405,9 +411,9 @@ Coverage highlights:
 
 - **Auth:** password hashing, cookie flags, hashed session tokens, duplicate email, weak
   passwords, uniform login errors, logout/replay, expiry, CSRF origin rejection.
-- **Email auth:** hashed single-use verification and reset tokens, expiry, replay rejection,
-  generic responses that do not disclose accounts, session revocation after reset, password
-  rotation, and the optional verified-email login gate.
+- **Email auth:** hashed single-use verification and reset codes, expiry, replay rejection,
+  attempt-cap lockout, generic responses that do not disclose accounts, session revocation after
+  reset, password rotation, and the optional verified-email login gate.
 - **G1:** anonymous rejection, non-enumerable IDs, strangers get 404, list scoping.
 - **G2:** revocation is immediate for the exact saved URL; re-sharing works; permission upgrade
   applies immediately.
@@ -421,7 +427,7 @@ Coverage highlights:
 - **Hardening:** security headers, role-escalation attempt, MIME spoofing, oversized/empty files,
   filename traversal, malformed JSON, non-UUID IDs, download headers.
 
-Current status: **45 tests across 6 suites, all passing.**
+Current status: **46 tests across 6 suites, all passing.**
 
 ---
 
@@ -432,18 +438,19 @@ Current status: **45 tests across 6 suites, all passing.**
 1. Push the repository to a **private** GitHub repo.
 2. In Render: **New → Blueprint**, select the repo.
 3. Set the `sync: false` secrets in the dashboard:
-   - `ADMIN_EMAIL`, `ADMIN_PASSWORD` (≥ 12 chars, not the example value);
    - S3 credentials if you use `STORAGE_DRIVER=s3` — any S3-compatible provider works.
      **Backblaze B2** has a free 10 GB tier with no credit card: bucket name, region
      (`us-west-004` and similar), endpoint (`https://s3.us-west-004.backblazeb2.com`), and an
      application key ID/secret. Cloudflare R2 and Supabase Storage also work, but R2 requires a
      payment method and Supabase needs `S3_FORCE_PATH_STYLE=true`;
    - configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` and `EMAIL_FROM`
-     in the dashboard for real password-reset/verification email (without them, links are only
+     in the dashboard for real password-reset/verification codes (without them, codes are only
      written to logs);
-   - `REQUIRE_EMAIL_VERIFICATION=true` if you want to block sign-in until the address is confirmed.
-4. Deploy. The start command applies migrations, seeds the administrator (idempotent) and starts
-   Express.
+   - `REQUIRE_EMAIL_VERIFICATION=true` if you want to block sign-in until the address is confirmed;
+   - optionally `ADMIN_EMAIL` / `ADMIN_PASSWORD` (≥ 12 chars) to seed an administrator. Leave them
+     unset if you only need normal user accounts.
+4. Deploy. The start command applies migrations, optionally seeds the administrator (idempotent) and
+   starts Express.
 
 Important production notes:
 
@@ -477,8 +484,9 @@ services:
       COOKIE_SECURE: 'false'   # only for local HTTP testing
       STORAGE_DRIVER: local
       STORAGE_DIR: /data/storage
-      ADMIN_EMAIL: admin@trustvault.local
-      ADMIN_PASSWORD: ChangeMe!2026
+      # Optional administrator seed:
+      # ADMIN_EMAIL: admin@trustvault.local
+      # ADMIN_PASSWORD: ChangeMe!2026
     ports: ['4000:4000']
     volumes: ['files:/data/storage']
     depends_on: ['db']
@@ -528,8 +536,10 @@ These are deliberate scope choices for the challenge, documented in `THREATS.md`
   `audit_chain_state` could rewrite history consistently. Mitigations: DB trigger, restricted
   database role, off-box backups, periodic external anchoring / signing of the head hash.
 - **Local storage** is single-node. Multi-instance deployments must use the S3 driver.
-- **No email verification, password reset, or MFA** yet. Registration requires a valid-format
-  email but does not prove ownership.
+- **No MFA.** Email verification and 6-digit password-reset codes are implemented, but possession of
+  the password (or a compromised mailbox) is still sufficient for access.
+- **Email delivery depends on SMTP.** In production a missing `SMTP_HOST` means codes cannot be
+  delivered; development prints them to the console instead.
 - **No antivirus scanning.** Type and magic-byte validation reduce risk but do not make uploaded
   content trusted.
 - **No per-user quotas.** Rate limits are per IP; a determined authenticated user could still

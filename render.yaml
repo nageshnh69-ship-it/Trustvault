@@ -61,17 +61,8 @@ services:
       - key: S3_FORCE_PATH_STYLE
         value: 'false'
 
-      # --- Administrator bootstrap -------------------------------------------
-      # The seed is idempotent and never changes an existing password.
-      - key: ADMIN_EMAIL
-        value: admin@trustvault.local
-      - key: ADMIN_PASSWORD
-        sync: false
-      - key: ADMIN_NAME
-        value: TrustVault Admin
-
       # --- Outbound email (password reset / verification) --------------------
-      # Without SMTP_HOST the reset and verification links are only written to
+      # Without SMTP_HOST the reset and verification codes are only written to
       # the service logs. Configure a real provider before relying on them.
       # Override these in the Render dashboard to enable real mail delivery.
       - key: SMTP_HOST

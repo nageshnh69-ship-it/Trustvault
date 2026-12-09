@@ -18,7 +18,7 @@ provider, the user's browser, and the operational security of administrator cred
 | Share grants | Who may view/download what | PostgreSQL `shares` |
 | Sessions | Proof of identity | `sessions` (hashed token) + HttpOnly cookie |
 | Password hashes | Account credentials | `users.password_hash` (bcrypt) |
-| Reset / verification tokens | Temporary proof of mailbox control | `password_reset_tokens`, `email_verification_tokens` (hashed only) |
+| Reset / verification codes | Temporary proof of mailbox control | `password_reset_tokens`, `email_verification_tokens` (hashed only) |
 | Audit log | Evidence of who did what, and integrity of that evidence | `audit_logs` + `audit_chain_state` |
 | Chain head | Anchor that makes tail deletion detectable | `audit_chain_state` |
 
@@ -61,7 +61,7 @@ Browser ── HTTPS ──▶ Render TLS ──▶ Express ── Prisma ──
 | **Spoofing** | Stolen/forged session cookie; role escalation at registration | 256-bit random tokens, only SHA-256 stored; `HttpOnly`, `SameSite=Strict`, `Secure` in production; server-side expiry; role never accepted from the client; uniform login errors; bcrypt with dummy comparison for unknown accounts |
 | **Tampering** | Edit document metadata; rewrite audit rows; change a share to `DOWNLOAD` | All writes go through authorised routes; permission re-read under `FOR UPDATE`; DB trigger blocks `UPDATE`/`DELETE` on `audit_logs`; hash chain detects content changes; chain-state comparison detects tail deletion |
 | **Repudiation** | "I never viewed that file" | Every view/download/share/revoke/delete is appended to the hash chain with actor id, email, timestamp, document id and metadata |
-| **Information disclosure** | Direct file URL; IDOR; view leaks original; error reveals existence; logs leak secrets | Files outside web root, `/storage/*` returns 404; every document route authorises; strangers get 404, not 403; `/view` never returns original bytes; no passwords/tokens in logs; generic errors |
+| **Information disclosure** | Direct file URL; IDOR; view leaks original; error reveals existence; logs leak secrets | Files outside web root, `/storage/*` returns 404; every document route authorises; strangers get 404, not 403; `/view` never returns original bytes; no passwords/codes in logs; generic errors |
 | **Denial of service** | Upload flood; login brute force; expensive verification | 25 MB upload cap; rate limits (600/15 min general, 20/15 min auth); upload type checks; verification is admin-only and paginated |
 | **Elevation of privilege** | Recipient re-shares; user grants self admin; view→download | `loadDocumentForManagement` (owner/admin only); registration hard-codes `USER`; download requires `DOWNLOAD` on the share row; admin routes gated by `requireAdmin` |
 
@@ -165,8 +165,8 @@ consistently. See §7.
 | Request tracing | `x-request-id` echoed and included in JSON logs; no secrets logged |
 | Proxy spoofing | `trust proxy` is 1, not `true` |
 | Rate limiting | Per-IP limits on the API and stricter limits on auth, reset and verification endpoints |
-| Email verification | 256-bit single-use token; only its SHA-256 hash is stored; 24-hour expiry; optional login gate (`REQUIRE_EMAIL_VERIFICATION`) |
-| Password reset | 256-bit single-use token; hashed at rest; 30-minute expiry; previous links invalidated; reset revokes all sessions and marks the email verified |
+| Email verification | Single-use 6-digit code, bcrypt-hashed at rest; 10-minute expiry; 5-attempt cap; optional login gate (`REQUIRE_EMAIL_VERIFICATION`) |
+| Password reset | Single-use 6-digit code, bcrypt-hashed at rest; 10-minute expiry; 5-attempt cap; previous codes invalidated; reset revokes all sessions and marks the email verified |
 | Account enumeration | Forgot-password, reset and resend-verification return uniform responses and do not await mail delivery |
 | SPA/API confusion | API 404 handler is registered before the SPA fallback; `/api/*` never returns HTML for unknown routes |
 | Storage exposure | Storage root is outside `client/dist`; `/storage/*` is a hard 404; S3 objects are private and SSE-encrypted |
@@ -178,11 +178,11 @@ consistently. See §7.
    external sink (e.g. a separate log account) at intervals. Even with the current design, an
    attacker must rewrite *every* subsequent row and the state row, and any off-box backup or
    previously published head will reveal the divergence.
-2. **No MFA.** Email verification and single-use password reset are implemented, but possession of
-   the password (or a compromised mailbox) is still sufficient for access. Recommended: TOTP/WebAuthn
-   for administrators and, optionally, for all users. If SMTP is not configured, production refuses
-   to write reset/verification tokens to logs; the email simply cannot be delivered until `SMTP_*`
-   is configured. (Local development prints the link to the console instead.)
+2. **No MFA.** Email verification and single-use 6-digit password reset are implemented, but
+   possession of the password (or a compromised mailbox) is still sufficient for access. Recommended:
+   TOTP/WebAuthn for administrators and, optionally, for all users. If SMTP is not configured,
+   production refuses to write reset/verification codes to logs; the email simply cannot be delivered
+   until `SMTP_*` is configured. (Local development prints the code to the console instead.)
 3. **No antivirus / content disarm.** Malicious files are stored and served as attachments.
    Recommended: scan on upload with ClamAV or a cloud scanner, quarantine on detection, and record
    the scan result in the audit metadata.
@@ -215,7 +215,7 @@ consistently. See §7.
 | Tamper and tail-deletion detection | `tests/audit.test.js` |
 | Concurrent appends produce one chain | `tests/audit.test.js` |
 | Password hashing, cookie flags, session replay/expiry | `tests/auth.test.js` |
-| Email verification, hashed single-use resets, expiry, replay, reset session revocation, verification gate | `tests/email-auth.test.js` |
+| Email verification, hashed single-use codes, expiry, attempt cap, replay, reset session revocation, verification gate | `tests/email-auth.test.js` |
 | Security headers, MIME spoofing, traversal, oversized uploads | `tests/security.test.js` |
 
 Run everything with:

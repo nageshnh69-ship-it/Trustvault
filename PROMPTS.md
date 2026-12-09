@@ -204,7 +204,7 @@ Key outcomes:
 
 - New `PasswordResetToken` and `EmailVerificationToken` models store only the SHA-256 hash of a
   256-bit random token, with `expires_at` and `used_at`. A reset token lives for 30 minutes; a
-  verification token for 24 hours.
+  verification token for 24 hours. (Phase 11 replaced these links with 6-digit codes.)
 - Requesting a new link invalidates older unused links. Consuming a token uses a conditional
   `updateMany` so concurrent requests cannot both use it.
 - A successful reset rotates the bcrypt hash, revokes every session for the account, consumes the
@@ -220,6 +220,25 @@ Key outcomes:
 - Audit actions added: `USER_EMAIL_VERIFICATION_REQUESTED`, `USER_EMAIL_VERIFIED`,
   `USER_PASSWORD_RESET_REQUESTED`, `USER_PASSWORD_RESET`.
 - Final suite: 45 tests across 6 files, all passing.
+
+### Phase 11 — Replace email links with 6-digit OTP codes
+
+> "Replace the password-reset and email-verification links with 6-digit codes emailed to the user.
+> Keep the same security properties: hashed at rest, single-use, short expiry, attempt limits,
+> generic responses, full auditing, and tests. The frontend should accept the email + code and
+> finish the flow without a link."
+
+Key outcomes:
+
+- Emails now contain a 6-digit code instead of a URL. Both flows keep a 10-minute expiry.
+- Codes are bcrypt-hashed at rest, allow at most 5 attempts, and are consumed with a conditional
+  `updateMany` so concurrent requests cannot both succeed.
+- `POST /reset-password` now takes `{email, code, password}`; `POST /verify-email` takes
+  `{email, code}`. Unknown addresses still receive a uniform error and a dummy bcrypt comparison.
+- The SPA gained code-entry screens and a resend control; the reset page accepts `?email=…`.
+- Removed the administrator bootstrap values from `render.yaml` and `.env.example` so a normal
+  registration-only deployment is the default; the seed remains available as an opt-in.
+- Final suite: 46 tests across 6 files, all passing.
 
 ---
 

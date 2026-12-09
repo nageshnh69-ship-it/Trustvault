@@ -36,17 +36,24 @@ const loginSchema = z.object({
   password: z.string({ required_error: 'Password is required' }).min(1).max(128),
 });
 
+const otpCodeSchema = z
+  .string({ required_error: 'Verification code is required' })
+  .trim()
+  .regex(/^\d{6}$/, 'Enter the 6-digit code');
+
 const forgotPasswordSchema = z.object({
   email: emailSchema,
 });
 
 const resetPasswordSchema = z.object({
-  token: z.string({ required_error: 'Reset token is required' }).trim().min(20).max(300),
+  email: emailSchema,
+  code: otpCodeSchema,
   password: passwordSchema,
 });
 
 const verifyEmailSchema = z.object({
-  token: z.string({ required_error: 'Verification token is required' }).trim().min(20).max(300),
+  email: emailSchema,
+  code: otpCodeSchema,
 });
 
 const permissionSchema = z.enum(['VIEW', 'DOWNLOAD'], {

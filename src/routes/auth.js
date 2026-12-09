@@ -15,15 +15,18 @@ const {
 const {
   hashPassword,
   verifyPassword,
+  dummyOtpCompare,
   createSession,
   destroySessionByToken,
   destroyAllSessionsForUser,
-  createPasswordResetToken,
-  consumePasswordResetToken,
-  invalidatePasswordResetTokens,
-  createEmailVerificationToken,
-  consumeEmailVerificationToken,
-  invalidateEmailVerificationTokens,
+  createPasswordResetCode,
+  verifyPasswordResetCode,
+  consumePasswordResetCode,
+  invalidatePasswordResetCodes,
+  createEmailVerificationCode,
+  verifyEmailVerificationCode,
+  consumeEmailVerificationCode,
+  invalidateEmailVerificationCodes,
   setSessionCookie,
   clearSessionCookie,
   publicUser,
@@ -34,9 +37,11 @@ const { requireAuth } = require('../middleware/security');
 
 const router = express.Router();
 const DUMMY_HASH = bcrypt.hashSync('trustvault-timing-equaliser', 12);
+// Used only to keep timing uniform when an email has no account.
+const NO_USER_ID = '00000000-0000-0000-0000-000000000000';
 
 async function issueVerification(user, tx) {
-  const { token } = await createEmailVerificationToken(tx, user.id);
+  const { code } = await createEmailVerificationCode(tx, user.id);
   await appendAudit(tx, {
     action: ACTIONS.USER_EMAIL_VERIFICATION_REQUESTED,
     actorId: user.id,
@@ -45,7 +50,7 @@ async function issueVerification(user, tx) {
     targetId: user.id,
     metadata: { email: user.email },
   });
-  return token;
+  return code;
 }
 
 router.post(
@@ -77,8 +82,8 @@ router.post(
         targetId: user.id,
         metadata: { email: user.email, role: user.role },
       });
-      const verificationToken = await issueVerification(user, tx);
-      return { user, sessionToken, verificationToken };
+      const verificationCode = await issueVerification(user, tx);
+      return { user, sessionToken, verificationCode };
     });
 
     // Send after commit so a mail failure does not roll back account creation.
@@ -86,7 +91,7 @@ router.post(
       await sendVerificationEmail({
         to: result.user.email,
         name: result.user.name,
-        token: result.verificationToken,
+        code: result.verificationCode,
       });
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -126,7 +131,7 @@ router.post(
     }
 
     if (config.email.requireVerification && !user.emailVerifiedAt) {
-      throw errors.forbidden('Verify your email address before signing in. You can request a new verification link.');
+      throw errors.forbidden('Verify your email address before signing in. You can request a new verification code.');
     }
 
     const { token } = await prisma.$transaction(async (tx) => {
@@ -155,18 +160,19 @@ router.post(
 
     // Always return the same response to avoid account enumeration.
     const generic = {
-      message: 'If an account with that email exists, a password reset link has been sent.',
+      message: 'If an account with that email exists, a password reset code has been sent.',
     };
 
     if (!user) {
-      // Small no-op audit-free path; avoid leaking existence.
+      // Perform comparable work so the response time does not reveal existence.
+      await dummyOtpCompare('000000');
       return res.json(generic);
     }
 
-    const { token } = await prisma.$transaction(async (tx) => {
-      // Invalidate old unused tokens so only the newest link works.
-      await invalidatePasswordResetTokens(tx, user.id);
-      const created = await createPasswordResetToken(tx, user.id, req);
+    const { code } = await prisma.$transaction(async (tx) => {
+      // Invalidate old unused codes so only the newest code works.
+      await invalidatePasswordResetCodes(tx, user.id);
+      const created = await createPasswordResetCode(tx, user.id, req);
       await appendAudit(tx, {
         action: ACTIONS.USER_PASSWORD_RESET_REQUESTED,
         actorId: user.id,
@@ -180,7 +186,7 @@ router.post(
 
     // Do not await SMTP in production: the response time should not reveal
     // whether the address exists. Tests await so the in-memory outbox is ready.
-    const delivery = sendPasswordResetEmail({ to: user.email, name: user.name, token }).catch((error) => {
+    const delivery = sendPasswordResetEmail({ to: user.email, name: user.name, code }).catch((error) => {
       // eslint-disable-next-line no-console
       console.error(JSON.stringify({ level: 'error', message: 'Password reset email failed', error: error.message }));
     });
@@ -193,34 +199,40 @@ router.post(
 router.post(
   '/reset-password',
   asyncHandler(async (req, res) => {
-    const { token, password } = resetPasswordSchema.parse(req.body);
+    const { email, code, password } = resetPasswordSchema.parse(req.body);
 
+    const user = await prisma.user.findUnique({ where: { email } });
+    const record = await verifyPasswordResetCode(prisma, user ? user.id : NO_USER_ID, code);
+    if (!user || !record) {
+      throw errors.badRequest('This code is invalid or has expired. Please request a new one.');
+    }
+
+    const passwordHash = await hashPassword(password);
     const result = await prisma.$transaction(async (tx) => {
-      const record = await consumePasswordResetToken(tx, token);
-      if (!record) {
-        throw errors.badRequest('This password reset link is invalid or has expired. Please request a new one.');
+      const consumed = await consumePasswordResetCode(tx, record);
+      if (!consumed) {
+        throw errors.badRequest('This code is invalid or has expired. Please request a new one.');
       }
 
-      const passwordHash = await hashPassword(password);
-      // Receiving the reset link proves control of the address, so it also
+      // A valid emailed code proves control of the address, so it also
       // satisfies email verification if that was still outstanding.
-      await tx.user.update({
-        where: { id: record.userId },
-        data: { passwordHash, emailVerifiedAt: record.user.emailVerifiedAt || new Date() },
+      const updated = await tx.user.update({
+        where: { id: user.id },
+        data: { passwordHash, emailVerifiedAt: user.emailVerifiedAt || new Date() },
       });
-      await invalidatePasswordResetTokens(tx, record.userId);
-      await destroyAllSessionsForUser(tx, record.userId);
+      await invalidatePasswordResetCodes(tx, user.id);
+      await destroyAllSessionsForUser(tx, user.id);
 
       await appendAudit(tx, {
         action: ACTIONS.USER_PASSWORD_RESET,
-        actorId: record.userId,
-        actorEmail: record.user.email,
+        actorId: user.id,
+        actorEmail: user.email,
         targetType: 'USER',
-        targetId: record.userId,
+        targetId: user.id,
         metadata: { ip: req.ip || null },
       });
 
-      return record.user;
+      return updated;
     });
 
     clearSessionCookie(res);
@@ -231,33 +243,39 @@ router.post(
 router.post(
   '/verify-email',
   asyncHandler(async (req, res) => {
-    const { token } = verifyEmailSchema.parse(req.body);
+    const { email, code } = verifyEmailSchema.parse(req.body);
 
-    const user = await prisma.$transaction(async (tx) => {
-      const record = await consumeEmailVerificationToken(tx, token);
-      if (!record) {
-        throw errors.badRequest('This verification link is invalid or has expired. Please request a new one.');
+    const user = await prisma.user.findUnique({ where: { email } });
+    const record = await verifyEmailVerificationCode(prisma, user ? user.id : NO_USER_ID, code);
+    if (!user || !record) {
+      throw errors.badRequest('This code is invalid or has expired. Please request a new one.');
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const consumed = await consumeEmailVerificationCode(tx, record);
+      if (!consumed) {
+        throw errors.badRequest('This code is invalid or has expired. Please request a new one.');
       }
 
-      const updated = await tx.user.update({
-        where: { id: record.userId },
-        data: { emailVerifiedAt: record.user.emailVerifiedAt || new Date() },
+      const result = await tx.user.update({
+        where: { id: user.id },
+        data: { emailVerifiedAt: user.emailVerifiedAt || new Date() },
       });
-      await invalidateEmailVerificationTokens(tx, record.userId);
+      await invalidateEmailVerificationCodes(tx, user.id);
 
       await appendAudit(tx, {
         action: ACTIONS.USER_EMAIL_VERIFIED,
-        actorId: record.userId,
-        actorEmail: record.user.email,
+        actorId: user.id,
+        actorEmail: user.email,
         targetType: 'USER',
-        targetId: record.userId,
-        metadata: { email: record.user.email },
+        targetId: user.id,
+        metadata: { email: user.email },
       });
 
-      return updated;
+      return result;
     });
 
-    res.json({ message: 'Email verified. You can now sign in.', user: publicUser(user) });
+    res.json({ message: 'Email verified. You can now sign in.', user: publicUser(updated) });
   })
 );
 
@@ -271,14 +289,18 @@ router.post(
     // which addresses have accounts (or whether they are already verified).
     const generic = {
       message:
-        'If an account with that email exists and is not yet verified, a new verification link has been sent.',
+        'If an account with that email exists and is not yet verified, a new verification code has been sent.',
     };
 
-    if (!user || user.emailVerifiedAt) return res.json(generic);
+    if (!user || user.emailVerifiedAt) {
+      // Perform comparable work so the response time does not reveal status.
+      await dummyOtpCompare('000000');
+      return res.json(generic);
+    }
 
-    const { token } = await prisma.$transaction(async (tx) => {
-      await invalidateEmailVerificationTokens(tx, user.id);
-      const created = await createEmailVerificationToken(tx, user.id);
+    const { code } = await prisma.$transaction(async (tx) => {
+      await invalidateEmailVerificationCodes(tx, user.id);
+      const created = await createEmailVerificationCode(tx, user.id);
       await appendAudit(tx, {
         action: ACTIONS.USER_EMAIL_VERIFICATION_REQUESTED,
         actorId: req.user ? req.user.id : null,
@@ -290,7 +312,7 @@ router.post(
       return created;
     });
 
-    const delivery = sendVerificationEmail({ to: user.email, name: user.name, token }).catch((error) => {
+    const delivery = sendVerificationEmail({ to: user.email, name: user.name, code }).catch((error) => {
       // eslint-disable-next-line no-console
       console.error(JSON.stringify({ level: 'error', message: 'Verification email failed', error: error.message }));
     });

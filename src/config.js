@@ -32,7 +32,7 @@ function list(value) {
 const nodeEnv = process.env.NODE_ENV || 'development';
 const isProduction = nodeEnv === 'production';
 const isTest = nodeEnv === 'test';
-// APP_ORIGIN is also used to build password-reset and verification links.
+// APP_ORIGIN is the public browser origin used for CORS and same-origin checks.
 // Render injects RENDER_EXTERNAL_URL, so fall back to it before localhost.
 const appOrigin =
   process.env.APP_ORIGIN || process.env.RENDER_EXTERNAL_URL || 'http://localhost:5173';
@@ -80,7 +80,7 @@ const config = {
     name: process.env.ADMIN_NAME || 'TrustVault Admin',
   },
   email: {
-    // When SMTP is not configured, reset/verification links are logged to the server console.
+    // When SMTP is not configured, reset/verification codes are logged to the server console.
     // This keeps local development and automated tests fully functional without external mail.
     smtpHost: process.env.SMTP_HOST || '',
     smtpPort: int(process.env.SMTP_PORT, 587),

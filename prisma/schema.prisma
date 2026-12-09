@@ -59,9 +59,10 @@ model Session {
 model PasswordResetToken {
   id        String    @id @default(uuid()) @db.Uuid
   userId    String    @map("user_id") @db.Uuid
-  tokenHash String    @unique @map("token_hash")
+  codeHash  String    @unique @map("token_hash")
   expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
   usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  attempts  Int       @default(0)
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   ipAddress String?   @map("ip_address")
 
@@ -75,9 +76,10 @@ model PasswordResetToken {
 model EmailVerificationToken {
   id        String    @id @default(uuid()) @db.Uuid
   userId    String    @map("user_id") @db.Uuid
-  tokenHash String    @unique @map("token_hash")
+  codeHash  String    @unique @map("token_hash")
   expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
   usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  attempts  Int       @default(0)
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

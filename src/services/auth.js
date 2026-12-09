@@ -5,8 +5,14 @@ const bcrypt = require('bcryptjs');
 const config = require('../config');
 
 const BCRYPT_ROUNDS = 12;
-const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
-const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
+// A 6-digit code has only 20 bits of entropy, so it is guarded by a short
+// lifetime, a hard attempt cap and the auth rate limiter (see app.js).
+const OTP_HASH_ROUNDS = 10;
+const OTP_LENGTH = 6;
+const OTP_MAX_ATTEMPTS = 5;
+const PASSWORD_RESET_TTL_MS = 10 * 60 * 1000;
+const EMAIL_VERIFICATION_TTL_MS = 10 * 60 * 1000;
+const OTP_DUMMY_HASH = bcrypt.hashSync('trustvault-otp-timing-equaliser', OTP_HASH_ROUNDS);
 
 async function hashPassword(password) {
   return bcrypt.hash(password, BCRYPT_ROUNDS);
@@ -24,12 +30,17 @@ function hashSessionToken(token) {
   return crypto.createHash('sha256').update(`trustvault:session:${token}`).digest('hex');
 }
 
-function newOpaqueToken() {
-  return crypto.randomBytes(32).toString('base64url');
+function newOtpCode() {
+  return String(crypto.randomInt(0, 10 ** OTP_LENGTH)).padStart(OTP_LENGTH, '0');
 }
 
-function hashOneTimeToken(purpose, token) {
-  return crypto.createHash('sha256').update(`trustvault:${purpose}:${token}`).digest('hex');
+async function hashOtpCode(code) {
+  return bcrypt.hash(code, OTP_HASH_ROUNDS);
+}
+
+async function dummyOtpCompare(code) {
+  // Equalise response timing when no active code exists for the address.
+  await bcrypt.compare(String(code || ''), OTP_DUMMY_HASH).catch(() => {});
 }
 
 function sessionExpiryDate() {
@@ -98,69 +109,107 @@ async function destroyAllSessionsForUser(db, userId) {
   await db.session.deleteMany({ where: { userId } });
 }
 
-async function createPasswordResetToken(db, userId, req) {
-  const token = newOpaqueToken();
+async function createPasswordResetCode(db, userId, req) {
+  const code = newOtpCode();
   const record = await db.passwordResetToken.create({
     data: {
       userId,
-      tokenHash: hashOneTimeToken('password-reset', token),
+      codeHash: await hashOtpCode(code),
       expiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS),
       ipAddress: req?.ip || null,
     },
   });
-  return { token, record };
+  return { code, record };
 }
 
-async function consumePasswordResetToken(db, token) {
-  if (!token || typeof token !== 'string') return null;
-  const tokenHash = hashOneTimeToken('password-reset', token);
-  const record = await db.passwordResetToken.findUnique({ where: { tokenHash }, include: { user: true } });
-  if (!record) return null;
-  if (record.usedAt || record.expiresAt.getTime() <= Date.now()) return null;
-
-  const consumed = await db.passwordResetToken.updateMany({
-    where: { id: record.id, usedAt: null, expiresAt: { gt: new Date() } },
-    data: { usedAt: new Date() },
+async function findActiveOtp(db, model, userId) {
+  return db[model].findFirst({
+    where: {
+      userId,
+      usedAt: null,
+      expiresAt: { gt: new Date() },
+      attempts: { lt: OTP_MAX_ATTEMPTS },
+    },
+    orderBy: { createdAt: 'desc' },
   });
-  if (consumed.count !== 1) return null;
+}
+
+/**
+ * Compares a submitted code with the newest active code for the user. A wrong
+ * guess increments the attempt counter; once the cap is reached the record is
+ * treated as unusable and the user must request a new code.
+ */
+async function verifyOtpCode(db, model, userId, code) {
+  const normalised = String(code || '').trim();
+  const record = await findActiveOtp(db, model, userId);
+  if (!record) {
+    await dummyOtpCompare(normalised);
+    return null;
+  }
+
+  const matches = await bcrypt.compare(normalised, record.codeHash).catch(() => false);
+  if (!matches) {
+    await db[model]
+      .update({ where: { id: record.id }, data: { attempts: { increment: 1 } } })
+      .catch(() => {});
+    return null;
+  }
   return record;
 }
 
-async function invalidatePasswordResetTokens(db, userId) {
+/**
+ * Marks a verified code used inside the caller's transaction. The conditional
+ * update guarantees a code can be consumed exactly once even under concurrency.
+ */
+async function consumeOtpCode(db, model, record) {
+  const consumed = await db[model].updateMany({
+    where: {
+      id: record.id,
+      usedAt: null,
+      expiresAt: { gt: new Date() },
+      attempts: { lt: OTP_MAX_ATTEMPTS },
+    },
+    data: { usedAt: new Date() },
+  });
+  return consumed.count === 1;
+}
+
+async function verifyPasswordResetCode(db, userId, code) {
+  return verifyOtpCode(db, 'passwordResetToken', userId, code);
+}
+
+async function verifyEmailVerificationCode(db, userId, code) {
+  return verifyOtpCode(db, 'emailVerificationToken', userId, code);
+}
+
+async function consumePasswordResetCode(db, record) {
+  return consumeOtpCode(db, 'passwordResetToken', record);
+}
+
+async function consumeEmailVerificationCode(db, record) {
+  return consumeOtpCode(db, 'emailVerificationToken', record);
+}
+
+async function invalidatePasswordResetCodes(db, userId) {
   await db.passwordResetToken.updateMany({
     where: { userId, usedAt: null, expiresAt: { gt: new Date() } },
     data: { usedAt: new Date() },
   });
 }
 
-async function createEmailVerificationToken(db, userId) {
-  const token = newOpaqueToken();
+async function createEmailVerificationCode(db, userId) {
+  const code = newOtpCode();
   const record = await db.emailVerificationToken.create({
     data: {
       userId,
-      tokenHash: hashOneTimeToken('email-verify', token),
+      codeHash: await hashOtpCode(code),
       expiresAt: new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS),
     },
   });
-  return { token, record };
+  return { code, record };
 }
 
-async function consumeEmailVerificationToken(db, token) {
-  if (!token || typeof token !== 'string') return null;
-  const tokenHash = hashOneTimeToken('email-verify', token);
-  const record = await db.emailVerificationToken.findUnique({ where: { tokenHash }, include: { user: true } });
-  if (!record) return null;
-  if (record.usedAt || record.expiresAt.getTime() <= Date.now()) return null;
-
-  const consumed = await db.emailVerificationToken.updateMany({
-    where: { id: record.id, usedAt: null, expiresAt: { gt: new Date() } },
-    data: { usedAt: new Date() },
-  });
-  if (consumed.count !== 1) return null;
-  return record;
-}
-
-async function invalidateEmailVerificationTokens(db, userId) {
+async function invalidateEmailVerificationCodes(db, userId) {
   await db.emailVerificationToken.updateMany({
     where: { userId, usedAt: null, expiresAt: { gt: new Date() } },
     data: { usedAt: new Date() },
@@ -181,20 +230,25 @@ function publicUser(user) {
 
 module.exports = {
   BCRYPT_ROUNDS,
+  OTP_LENGTH,
+  OTP_MAX_ATTEMPTS,
   PASSWORD_RESET_TTL_MS,
   EMAIL_VERIFICATION_TTL_MS,
   hashPassword,
   verifyPassword,
+  dummyOtpCompare,
   createSession,
   resolveSession,
   destroySessionByToken,
   destroyAllSessionsForUser,
-  createPasswordResetToken,
-  consumePasswordResetToken,
-  invalidatePasswordResetTokens,
-  createEmailVerificationToken,
-  consumeEmailVerificationToken,
-  invalidateEmailVerificationTokens,
+  createPasswordResetCode,
+  verifyPasswordResetCode,
+  consumePasswordResetCode,
+  invalidatePasswordResetCodes,
+  createEmailVerificationCode,
+  verifyEmailVerificationCode,
+  consumeEmailVerificationCode,
+  invalidateEmailVerificationCodes,
   setSessionCookie,
   clearSessionCookie,
   hashSessionToken,
