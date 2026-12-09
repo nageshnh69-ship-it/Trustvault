@@ -433,7 +433,11 @@ Current status: **45 tests across 6 suites, all passing.**
 2. In Render: **New → Blueprint**, select the repo.
 3. Set the `sync: false` secrets in the dashboard:
    - `ADMIN_EMAIL`, `ADMIN_PASSWORD` (≥ 12 chars, not the example value);
-   - S3 credentials if you use `STORAGE_DRIVER=s3`;
+   - S3 credentials if you use `STORAGE_DRIVER=s3` — any S3-compatible provider works.
+     **Backblaze B2** has a free 10 GB tier with no credit card: bucket name, region
+     (`us-west-004` and similar), endpoint (`https://s3.us-west-004.backblazeb2.com`), and an
+     application key ID/secret. Cloudflare R2 and Supabase Storage also work, but R2 requires a
+     payment method and Supabase needs `S3_FORCE_PATH_STYLE=true`;
    - configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` and `EMAIL_FROM`
      in the dashboard for real password-reset/verification email (without them, links are only
      written to logs);
