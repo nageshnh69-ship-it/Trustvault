@@ -98,6 +98,10 @@ createdb trustvault
 createdb trustvault_test
 ```
 
+Email is optional locally. Without `SMTP_HOST`, verification and password-reset links are printed to
+the API console (`event: email.preview`) so the flows remain testable offline. Set the `SMTP_*` and
+`EMAIL_FROM` variables to deliver real mail (see [Environment variables](#environment-variables)).
+
 ### 3. Migrate and seed
 
 ```bash
@@ -143,7 +147,7 @@ Use the credentials from `ADMIN_EMAIL` / `ADMIN_PASSWORD`, or register a normal 
 | `PORT` | `4000` | HTTP port. Render injects its own. |
 | `DATABASE_URL` | — (required) | PostgreSQL connection string used by Prisma. |
 | `TEST_DATABASE_URL` | — | Dedicated `*_test` database. Tests refuse to run against a non-test database. |
-| `APP_ORIGIN` | `http://localhost:5173` | Primary browser origin. |
+| `APP_ORIGIN` | `http://localhost:5173` | Primary browser origin; also used to build reset/verification links. Falls back to `RENDER_EXTERNAL_URL`. |
 | `ALLOWED_ORIGINS` | — | Extra comma-separated origins allowed by CORS. |
 | `RENDER_EXTERNAL_URL` | — | Automatically added to allowed origins when present. |
 | `COOKIE_SECURE` | `true` in production | Send the session cookie only over HTTPS. |
@@ -154,6 +158,12 @@ Use the credentials from `ADMIN_EMAIL` / `ADMIN_PASSWORD`, or register a normal 
 | `MAX_UPLOAD_BYTES` | `26214400` (25 MB) | Multer and validation limit. |
 | `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` | — | S3-compatible private storage. Required when `STORAGE_DRIVER=s3`. |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | — | Account created/promoted by `npm run db:seed`. Password must be ≥ 12 chars. |
+| `SMTP_HOST` | — | SMTP server for verification and password-reset email. When empty, links are logged to the console (development only). |
+| `SMTP_PORT` | `587` | SMTP port. |
+| `SMTP_SECURE` | `false` | Use implicit TLS (`true` for port 465). |
+| `SMTP_USER`, `SMTP_PASS` | — | SMTP credentials, if the provider requires them. |
+| `EMAIL_FROM` | `TrustVault <no-reply@trustvault.local>` | Sender address. Must be authorised by your mail provider. |
+| `REQUIRE_EMAIL_VERIFICATION` | `false` | When `true`, sign-in is blocked until the emailed verification link is opened. |
 | `TRUST_PROXY` | `1` in production | Trust the first reverse-proxy hop (needed for correct `req.protocol`). |
 | `RATE_LIMIT_DISABLED` | `false` | Disable rate limits (tests set this automatically). |
 
@@ -192,10 +202,11 @@ src/
   server.js                  HTTP listener + graceful shutdown
   config.js                  env parsing and validation
   db.js                      Prisma client
-  routes/auth.js             register, login, logout, me
+  routes/auth.js             register, login, logout, me, email verification, password reset
   routes/documents.js        list, upload, detail, view, download, delete, shares, audit
   routes/admin.js            stats, users, documents, global audit, chain verify
-  services/auth.js           bcrypt, session tokens, cookie helpers
+  services/auth.js           bcrypt, session tokens, one-time reset/verification tokens, cookies
+  services/mailer.js         SMTP delivery + console preview fallback
   services/document-access.js  central authorisation + row locking
   services/audit.js          hash chain append + verification
   services/files.js          MIME allowlist, magic-byte checks, previews
@@ -211,8 +222,10 @@ tests/                       Jest + Supertest suites (G1–G5 and hardening)
 
 ### Data model (abridged)
 
-- `User` — `USER` or `ADMIN`, bcrypt password hash.
+- `User` — `USER` or `ADMIN`, bcrypt password hash, optional `email_verified_at`.
 - `Session` — SHA-256 hash of a 256-bit random token, expiry, IP/user agent.
+- `PasswordResetToken` — SHA-256 hash of a single-use token, 30-minute expiry, `used_at`, requester IP.
+- `EmailVerificationToken` — SHA-256 hash of a single-use token, 24-hour expiry, `used_at`.
 - `Document` — owner, original name, storage key, MIME, size, SHA-256, soft-delete fields.
 - `Share` — `(document, user, permission)` with `revoked_at` history. A **partial unique index**
   guarantees at most one active share per document/recipient.
@@ -229,10 +242,18 @@ All endpoints are JSON unless noted. Authentication is a cookie; there are no be
 
 | Method | Path | Notes |
 |--------|------|-------|
-| `POST` | `/api/auth/register` | `{name,email,password}`. Password ≥ 12 chars, letter + number. Role is always `USER`. |
-| `POST` | `/api/auth/login` | Generic error for unknown account or wrong password. |
+| `POST` | `/api/auth/register` | `{name,email,password}`. Password ≥ 12 chars, letter + number. Role is always `USER`. Emails a verification link. |
+| `POST` | `/api/auth/login` | Generic error for unknown account or wrong password. Returns `403` if verification is required and pending. |
 | `POST` | `/api/auth/logout` | Destroys the server-side session. |
-| `GET` | `/api/auth/me` | Current user. |
+| `GET` | `/api/auth/me` | Current user, including `emailVerifiedAt`. |
+| `POST` | `/api/auth/forgot-password` | `{email}`. Always returns the same generic response; emails a single-use reset link if the account exists. |
+| `POST` | `/api/auth/reset-password` | `{token,password}`. Consumes the token, rotates the password, marks the email verified and revokes every session. |
+| `POST` | `/api/auth/verify-email` | `{token}`. Marks the address verified and consumes the token. |
+| `POST` | `/api/auth/resend-verification` | `{email}`. Generic response; issues a new link only for unverified accounts. |
+
+Password reset and verification links point at the SPA routes `/reset-password?token=…` and
+`/verify-email?token=…`. Only the SHA-256 hash of each token is stored, and a token is marked used
+inside the same transaction that changes the account.
 
 ### Documents
 
@@ -356,7 +377,15 @@ Upload validation:
   Cross-site `Sec-Fetch-Site` requests are rejected.
 - Login responses and errors are deliberately uniform, and a dummy bcrypt comparison equalises
   timing for unknown accounts.
-- Rate limits: 600 requests / 15 min per IP globally, 20 / 15 min for login and registration.
+- Password reset and verification tokens are 256-bit random values. Only their SHA-256 hash is
+  stored; each is single-use, expires (30 min / 24 h), and older links are invalidated when a new
+  one is issued. A successful reset revokes all sessions and marks the email verified.
+- Forgot-password and resend-verification always return the same message whether or not an account
+  exists, and mail delivery is not awaited by the HTTP response so timing does not leak existence.
+- When `REQUIRE_EMAIL_VERIFICATION=true`, registration issues no session and login returns `403`
+  until the emailed link is opened.
+- Rate limits: 600 requests / 15 min per IP globally, 20 / 15 min for login, registration and the
+  password-reset/verification endpoints.
 - Helmet sets CSP, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, and the server hides
   `X-Powered-By`.
 
@@ -376,6 +405,9 @@ Coverage highlights:
 
 - **Auth:** password hashing, cookie flags, hashed session tokens, duplicate email, weak
   passwords, uniform login errors, logout/replay, expiry, CSRF origin rejection.
+- **Email auth:** hashed single-use verification and reset tokens, expiry, replay rejection,
+  generic responses that do not disclose accounts, session revocation after reset, password
+  rotation, and the optional verified-email login gate.
 - **G1:** anonymous rejection, non-enumerable IDs, strangers get 404, list scoping.
 - **G2:** revocation is immediate for the exact saved URL; re-sharing works; permission upgrade
   applies immediately.
@@ -389,7 +421,7 @@ Coverage highlights:
 - **Hardening:** security headers, role-escalation attempt, MIME spoofing, oversized/empty files,
   filename traversal, malformed JSON, non-UUID IDs, download headers.
 
-Current status: **37 tests across 5 suites, all passing.**
+Current status: **45 tests across 6 suites, all passing.**
 
 ---
 
@@ -401,7 +433,11 @@ Current status: **37 tests across 5 suites, all passing.**
 2. In Render: **New → Blueprint**, select the repo.
 3. Set the `sync: false` secrets in the dashboard:
    - `ADMIN_EMAIL`, `ADMIN_PASSWORD` (≥ 12 chars, not the example value);
-   - S3 credentials if you use `STORAGE_DRIVER=s3`.
+   - S3 credentials if you use `STORAGE_DRIVER=s3`;
+   - configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` and `EMAIL_FROM`
+     in the dashboard for real password-reset/verification email (without them, links are only
+     written to logs);
+   - `REQUIRE_EMAIL_VERIFICATION=true` if you want to block sign-in until the address is confirmed.
 4. Deploy. The start command applies migrations, seeds the administrator (idempotent) and starts
    Express.
 

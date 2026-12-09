@@ -174,7 +174,7 @@ Key outcomes:
   blocked) and re-seeds the genesis state before each test.
 - Tamper tests disable the immutable trigger explicitly, perform the modification, then re-enable
   it in a `finally` block.
-- Final suite: 37 tests across 5 files, all passing.
+- Initial suite: 37 tests across 5 files, all passing (expanded in Phase 10).
 
 ### Phase 9 — Deployment and documentation
 
@@ -190,6 +190,36 @@ Key outcomes:
 - Config now auto-adds `RENDER_EXTERNAL_URL` to allowed origins, so same-origin browser requests
   work before `APP_ORIGIN` is configured.
 - CI uses a PostgreSQL service container and runs `npm ci`, client install/build, and `npm test`.
+
+### Phase 10 — Email verification and password reset
+
+> "Add a forgot-password link that emails a reset link, plus email verification and the
+> authorisation around them. Use methods that fit the existing stack: bcrypt, server-side sessions,
+> Prisma/PostgreSQL, and no third-party auth service. Tokens must be random, hashed at rest,
+> single-use, expire quickly, and every security event must be audited. Responses must not reveal
+> whether an account exists. Make the frontend handle the link routes. Cover the whole flow with
+> tests."
+
+Key outcomes:
+
+- New `PasswordResetToken` and `EmailVerificationToken` models store only the SHA-256 hash of a
+  256-bit random token, with `expires_at` and `used_at`. A reset token lives for 30 minutes; a
+  verification token for 24 hours.
+- Requesting a new link invalidates older unused links. Consuming a token uses a conditional
+  `updateMany` so concurrent requests cannot both use it.
+- A successful reset rotates the bcrypt hash, revokes every session for the account, consumes the
+  token, and marks the email verified (receiving the link proves mailbox control).
+- Forgot-password and resend-verification always return the same message for known and unknown
+  addresses, and production mail delivery is not awaited by the HTTP response.
+- Optional `REQUIRE_EMAIL_VERIFICATION=true` blocks login until the link is opened; registration in
+  that mode does not issue a session.
+- Nodemailer is wired to `SMTP_*`; without SMTP the link is printed to the API console for local
+  development and captured in an in-memory outbox for tests.
+- New SPA routes `/forgot-password`, `/reset-password` and `/verify-email`, a "Forgot password?"
+  link on the login form, a resend-control, and a dashboard banner for unverified accounts.
+- Audit actions added: `USER_EMAIL_VERIFICATION_REQUESTED`, `USER_EMAIL_VERIFIED`,
+  `USER_PASSWORD_RESET_REQUESTED`, `USER_PASSWORD_RESET`.
+- Final suite: 45 tests across 6 files, all passing.
 
 ---
 

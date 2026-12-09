@@ -5,6 +5,8 @@ const bcrypt = require('bcryptjs');
 const config = require('../config');
 
 const BCRYPT_ROUNDS = 12;
+const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
+const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
 
 async function hashPassword(password) {
   return bcrypt.hash(password, BCRYPT_ROUNDS);
@@ -20,6 +22,14 @@ function newSessionToken() {
 
 function hashSessionToken(token) {
   return crypto.createHash('sha256').update(`trustvault:session:${token}`).digest('hex');
+}
+
+function newOpaqueToken() {
+  return crypto.randomBytes(32).toString('base64url');
+}
+
+function hashOneTimeToken(purpose, token) {
+  return crypto.createHash('sha256').update(`trustvault:${purpose}:${token}`).digest('hex');
 }
 
 function sessionExpiryDate() {
@@ -88,6 +98,75 @@ async function destroyAllSessionsForUser(db, userId) {
   await db.session.deleteMany({ where: { userId } });
 }
 
+async function createPasswordResetToken(db, userId, req) {
+  const token = newOpaqueToken();
+  const record = await db.passwordResetToken.create({
+    data: {
+      userId,
+      tokenHash: hashOneTimeToken('password-reset', token),
+      expiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS),
+      ipAddress: req?.ip || null,
+    },
+  });
+  return { token, record };
+}
+
+async function consumePasswordResetToken(db, token) {
+  if (!token || typeof token !== 'string') return null;
+  const tokenHash = hashOneTimeToken('password-reset', token);
+  const record = await db.passwordResetToken.findUnique({ where: { tokenHash }, include: { user: true } });
+  if (!record) return null;
+  if (record.usedAt || record.expiresAt.getTime() <= Date.now()) return null;
+
+  const consumed = await db.passwordResetToken.updateMany({
+    where: { id: record.id, usedAt: null, expiresAt: { gt: new Date() } },
+    data: { usedAt: new Date() },
+  });
+  if (consumed.count !== 1) return null;
+  return record;
+}
+
+async function invalidatePasswordResetTokens(db, userId) {
+  await db.passwordResetToken.updateMany({
+    where: { userId, usedAt: null, expiresAt: { gt: new Date() } },
+    data: { usedAt: new Date() },
+  });
+}
+
+async function createEmailVerificationToken(db, userId) {
+  const token = newOpaqueToken();
+  const record = await db.emailVerificationToken.create({
+    data: {
+      userId,
+      tokenHash: hashOneTimeToken('email-verify', token),
+      expiresAt: new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS),
+    },
+  });
+  return { token, record };
+}
+
+async function consumeEmailVerificationToken(db, token) {
+  if (!token || typeof token !== 'string') return null;
+  const tokenHash = hashOneTimeToken('email-verify', token);
+  const record = await db.emailVerificationToken.findUnique({ where: { tokenHash }, include: { user: true } });
+  if (!record) return null;
+  if (record.usedAt || record.expiresAt.getTime() <= Date.now()) return null;
+
+  const consumed = await db.emailVerificationToken.updateMany({
+    where: { id: record.id, usedAt: null, expiresAt: { gt: new Date() } },
+    data: { usedAt: new Date() },
+  });
+  if (consumed.count !== 1) return null;
+  return record;
+}
+
+async function invalidateEmailVerificationTokens(db, userId) {
+  await db.emailVerificationToken.updateMany({
+    where: { userId, usedAt: null, expiresAt: { gt: new Date() } },
+    data: { usedAt: new Date() },
+  });
+}
+
 function publicUser(user) {
   if (!user) return null;
   return {
@@ -95,18 +174,27 @@ function publicUser(user) {
     email: user.email,
     name: user.name,
     role: user.role,
+    emailVerifiedAt: user.emailVerifiedAt || null,
     createdAt: user.createdAt,
   };
 }
 
 module.exports = {
   BCRYPT_ROUNDS,
+  PASSWORD_RESET_TTL_MS,
+  EMAIL_VERIFICATION_TTL_MS,
   hashPassword,
   verifyPassword,
   createSession,
   resolveSession,
   destroySessionByToken,
   destroyAllSessionsForUser,
+  createPasswordResetToken,
+  consumePasswordResetToken,
+  invalidatePasswordResetTokens,
+  createEmailVerificationToken,
+  consumeEmailVerificationToken,
+  invalidateEmailVerificationTokens,
   setSessionCookie,
   clearSessionCookie,
   hashSessionToken,

@@ -66,6 +66,25 @@ services:
       - key: ADMIN_NAME
         value: TrustVault Admin
 
+      # --- Outbound email (password reset / verification) --------------------
+      # Without SMTP_HOST the reset and verification links are only written to
+      # the service logs. Configure a real provider before relying on them.
+      # Override these in the Render dashboard to enable real mail delivery.
+      - key: SMTP_HOST
+        value: ''
+      - key: SMTP_PORT
+        value: '587'
+      - key: SMTP_SECURE
+        value: 'false'
+      - key: SMTP_USER
+        value: ''
+      - key: SMTP_PASS
+        value: ''
+      - key: EMAIL_FROM
+        value: TrustVault <no-reply@trustvault.local>
+      - key: REQUIRE_EMAIL_VERIFICATION
+        value: 'false'
+
       # --- Optional tuning ----------------------------------------------------
       - key: SESSION_TTL_HOURS
         value: '168'

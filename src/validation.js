@@ -36,6 +36,19 @@ const loginSchema = z.object({
   password: z.string({ required_error: 'Password is required' }).min(1).max(128),
 });
 
+const forgotPasswordSchema = z.object({
+  email: emailSchema,
+});
+
+const resetPasswordSchema = z.object({
+  token: z.string({ required_error: 'Reset token is required' }).trim().min(20).max(300),
+  password: passwordSchema,
+});
+
+const verifyEmailSchema = z.object({
+  token: z.string({ required_error: 'Verification token is required' }).trim().min(20).max(300),
+});
+
 const permissionSchema = z.enum(['VIEW', 'DOWNLOAD'], {
   errorMap: () => ({ message: 'Permission must be VIEW or DOWNLOAD' }),
 });
@@ -69,6 +82,9 @@ module.exports = {
   passwordSchema,
   registerSchema,
   loginSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
+  verifyEmailSchema,
   createShareSchema,
   updateShareSchema,
   paginationSchema,

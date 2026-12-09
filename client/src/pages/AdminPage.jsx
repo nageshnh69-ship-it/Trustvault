@@ -557,7 +557,12 @@ function UsersTab() {
                         <Avatar name={user.name} size="sm" />
                         <div className="min-w-0">
                           <p className="truncate text-xs font-semibold text-slate-800">{user.name}</p>
-                          <p className="truncate text-[11px] text-slate-500">{user.email}</p>
+                          <p className="truncate text-[11px] text-slate-500">
+                            {user.email}{' '}
+                            <span className={user.emailVerifiedAt ? 'text-emerald-600' : 'text-amber-600'}>
+                              · {user.emailVerifiedAt ? 'verified' : 'unverified'}
+                            </span>
+                          </p>
                         </div>
                       </div>
                     </td>

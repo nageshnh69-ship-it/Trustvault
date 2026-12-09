@@ -32,7 +32,10 @@ function list(value) {
 const nodeEnv = process.env.NODE_ENV || 'development';
 const isProduction = nodeEnv === 'production';
 const isTest = nodeEnv === 'test';
-const appOrigin = process.env.APP_ORIGIN || 'http://localhost:5173';
+// APP_ORIGIN is also used to build password-reset and verification links.
+// Render injects RENDER_EXTERNAL_URL, so fall back to it before localhost.
+const appOrigin =
+  process.env.APP_ORIGIN || process.env.RENDER_EXTERNAL_URL || 'http://localhost:5173';
 // Render injects RENDER_EXTERNAL_URL; trusting it keeps same-origin requests
 // working in production even when APP_ORIGIN has not been configured yet.
 const allowedOrigins = Array.from(
@@ -75,6 +78,17 @@ const config = {
     email: process.env.ADMIN_EMAIL || '',
     password: process.env.ADMIN_PASSWORD || '',
     name: process.env.ADMIN_NAME || 'TrustVault Admin',
+  },
+  email: {
+    // When SMTP is not configured, reset/verification links are logged to the server console.
+    // This keeps local development and automated tests fully functional without external mail.
+    smtpHost: process.env.SMTP_HOST || '',
+    smtpPort: int(process.env.SMTP_PORT, 587),
+    smtpSecure: bool(process.env.SMTP_SECURE, false),
+    smtpUser: process.env.SMTP_USER || '',
+    smtpPass: process.env.SMTP_PASS || '',
+    from: process.env.EMAIL_FROM || 'TrustVault <no-reply@trustvault.local>',
+    requireVerification: bool(process.env.REQUIRE_EMAIL_VERIFICATION, false),
   },
   clientDist: path.join(ROOT, 'client', 'dist'),
 };

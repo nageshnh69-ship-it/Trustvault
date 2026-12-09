@@ -19,18 +19,41 @@ async function main() {
   const existing = await prisma.user.findUnique({ where: { email } });
 
   if (existing) {
-    if (existing.role !== 'ADMIN') {
+    // The administrator is created from operator-controlled environment
+    // variables, so mark it verified. This keeps the account usable when
+    // REQUIRE_EMAIL_VERIFICATION is enabled.
+    const verifiedAt = existing.emailVerifiedAt || new Date();
+    const changes = {};
+    if (existing.role !== 'ADMIN') changes.role = 'ADMIN';
+    if (!existing.emailVerifiedAt) changes.emailVerifiedAt = verifiedAt;
+
+    if (Object.keys(changes).length > 0) {
       await prisma.$transaction(async (tx) => {
-        await tx.user.update({ where: { id: existing.id }, data: { role: 'ADMIN' } });
-        await appendAudit(tx, {
-          action: ACTIONS.USER_ROLE_CHANGED,
-          actorId: null,
-          actorEmail: 'system:seed',
-          targetType: 'USER',
-          targetId: existing.id,
-          metadata: { email: existing.email, from: existing.role, to: 'ADMIN', via: 'seed' },
-        });
+        await tx.user.update({ where: { id: existing.id }, data: changes });
+        if (changes.role) {
+          await appendAudit(tx, {
+            action: ACTIONS.USER_ROLE_CHANGED,
+            actorId: null,
+            actorEmail: 'system:seed',
+            targetType: 'USER',
+            targetId: existing.id,
+            metadata: { email: existing.email, from: existing.role, to: 'ADMIN', via: 'seed' },
+          });
+        }
+        if (changes.emailVerifiedAt) {
+          await appendAudit(tx, {
+            action: ACTIONS.USER_EMAIL_VERIFIED,
+            actorId: null,
+            actorEmail: 'system:seed',
+            targetType: 'USER',
+            targetId: existing.id,
+            metadata: { email: existing.email, via: 'seed' },
+          });
+        }
       });
+    }
+
+    if (changes.role) {
       // eslint-disable-next-line no-console
       console.log(`Promoted existing account ${email} to ADMIN (password unchanged).`);
     } else {
@@ -49,6 +72,7 @@ async function main() {
         email,
         passwordHash,
         role: 'ADMIN',
+        emailVerifiedAt: new Date(),
       },
     });
 

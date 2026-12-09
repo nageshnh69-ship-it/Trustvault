@@ -6,8 +6,11 @@ import AdminPage from './pages/AdminPage';
 import AuthPage from './pages/AuthPage';
 import DashboardPage from './pages/DashboardPage';
 import DocumentPage from './pages/DocumentPage';
+import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import NotFoundPage from './pages/NotFoundPage';
+import ResetPasswordPage from './pages/ResetPasswordPage';
 import SharedPage from './pages/SharedPage';
+import VerifyEmailPage from './pages/VerifyEmailPage';
 import { PageLoader } from './components/ui';
 
 function PublicOnly({ children }) {
@@ -36,6 +39,16 @@ export default function App() {
           </PublicOnly>
         }
       />
+      <Route
+        path="/forgot-password"
+        element={
+          <PublicOnly>
+            <ForgotPasswordPage />
+          </PublicOnly>
+        }
+      />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/verify-email" element={<VerifyEmailPage />} />
 
       <Route
         element={

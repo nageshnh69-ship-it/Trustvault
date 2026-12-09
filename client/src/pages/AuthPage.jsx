@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { api } from '../lib/api';
 import { cx } from '../lib/cn';
 import { Brand, InlineError, Spinner } from '../components/ui';
 
@@ -73,12 +74,15 @@ export default function AuthPage({ mode = 'login' }) {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [resendBusy, setResendBusy] = useState(false);
+  const [notice, setNotice] = useState('');
 
   const target = location.state?.from || '/';
 
   const handleSubmit = async (event) => {
     event.preventDefault();
     setError('');
+    setNotice('');
 
     if (isRegister && password !== confirm) {
       setError('Passwords do not match');
@@ -88,9 +92,16 @@ export default function AuthPage({ mode = 'login' }) {
     setSubmitting(true);
     try {
       if (isRegister) {
-        await register(name.trim(), email.trim(), password);
-        toast.success('Your vault is ready. Upload your first private document.');
-        navigate('/', { replace: true });
+        const result = await register(name.trim(), email.trim(), password);
+        if (result && result.pending) {
+          setNotice(
+            'Account created. Check your email and open the verification link before signing in.'
+          );
+          toast.success('Verification email sent.');
+        } else {
+          toast.success('Account created. Check your email for a verification link.');
+          navigate('/', { replace: true });
+        }
       } else {
         await login(email.trim(), password);
         navigate(target, { replace: true });
@@ -103,6 +114,27 @@ export default function AuthPage({ mode = 'login' }) {
       }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleResend = async () => {
+    setError('');
+    setNotice('');
+    if (!email.trim()) {
+      setError('Enter your email address first, then request a new verification link.');
+      return;
+    }
+    setResendBusy(true);
+    try {
+      const res = await api('/auth/resend-verification', {
+        method: 'POST',
+        body: { email: email.trim() },
+      });
+      setNotice(res?.message || 'If the account is unverified, a new link has been sent.');
+    } catch (err) {
+      setError(err.message || 'Could not send verification link.');
+    } finally {
+      setResendBusy(false);
     }
   };
 
@@ -184,6 +216,11 @@ export default function AuthPage({ mode = 'login' }) {
 
             <form onSubmit={handleSubmit} className="space-y-4" noValidate>
               {error ? <InlineError>{error}</InlineError> : null}
+              {notice ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-sm text-emerald-800">
+                  {notice}
+                </div>
+              ) : null}
 
               {isRegister ? (
                 <div>
@@ -221,9 +258,16 @@ export default function AuthPage({ mode = 'login' }) {
               </div>
 
               <div>
-                <label className="label" htmlFor="password">
-                  Password
-                </label>
+                <div className="flex items-center justify-between gap-3">
+                  <label className="label mb-0" htmlFor="password">
+                    Password
+                  </label>
+                  {!isRegister ? (
+                    <Link to="/forgot-password" className="text-xs font-semibold text-emerald-700 hover:underline">
+                      Forgot password?
+                    </Link>
+                  ) : null}
+                </div>
                 <div className="relative">
                   <input
                     id="password"
@@ -280,6 +324,19 @@ export default function AuthPage({ mode = 'login' }) {
                   </>
                 )}
               </button>
+
+              {!isRegister ? (
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={handleResend}
+                    disabled={resendBusy}
+                    className="text-xs font-medium text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline disabled:opacity-60"
+                  >
+                    {resendBusy ? 'Sending verification link…' : 'Need a new verification email?'}
+                  </button>
+                </div>
+              ) : null}
             </form>
 
             <p className="mt-6 text-center text-sm text-slate-500">

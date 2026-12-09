@@ -17,6 +17,7 @@ import { cx } from '../lib/cn';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import DocumentCard from '../components/DocumentCard';
+import EmailVerificationBanner from '../components/EmailVerificationBanner';
 import UploadModal from '../components/UploadModal';
 import { EmptyState, InlineError, PageLoader, StatCard } from '../components/ui';
 
@@ -141,6 +142,8 @@ export default function DashboardPage({ initialTab = 'owned' }) {
           </button>
         </InlineError>
       ) : null}
+
+      <EmailVerificationBanner />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
