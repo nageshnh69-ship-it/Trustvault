@@ -13,6 +13,13 @@ const server = app.listen(config.port, () => {
       port: config.port,
       environment: config.nodeEnv,
       storage: config.storage.driver,
+      email: {
+        configured: Boolean(config.email.smtpHost),
+        host: config.email.smtpHost || null,
+        port: config.email.smtpPort,
+        secure: config.email.smtpSecure,
+        fromSet: Boolean(config.email.from),
+      },
     })
   );
 });
