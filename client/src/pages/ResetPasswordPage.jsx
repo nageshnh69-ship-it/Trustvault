@@ -34,7 +34,8 @@ export default function ResetPasswordPage() {
   const [params] = useSearchParams();
   const location = useLocation();
   const email = (params.get('email') || '').trim().toLowerCase();
-  const [code, setCode] = useState('');
+  const codeFromLink = (params.get('code') || '').replace(/\D/g, '').slice(0, 6);
+  const [code, setCode] = useState(codeFromLink);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [show, setShow] = useState(false);
@@ -42,7 +43,7 @@ export default function ResetPasswordPage() {
   const [resendBusy, setResendBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState(
-    location.state?.sent ? 'A 6-digit reset code has been sent. Check your inbox and spam folder.' : ''
+    location.state?.sent ? 'A password reset link and code have been sent. Check your inbox and spam folder.' : (codeFromLink ? 'Reset link verified. Choose a new password below.' : '')
   );
   const [done, setDone] = useState(false);
 
@@ -106,8 +107,8 @@ export default function ResetPasswordPage() {
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-700">Account recovery</p>
             <h1 className="mt-2 text-2xl font-bold tracking-tight text-ink-950">Choose a new password</h1>
             <p className="mt-2 text-sm text-slate-500">
-              Enter the code we emailed to <span className="font-medium text-slate-700">{email || 'your address'}</span>,
-              then pick a strong password you haven&apos;t used before.
+              {codeFromLink ? 'Your reset link opened this page.' : 'Open the reset link from your email, or enter the code below.'}{' '}
+              Account: <span className="font-medium text-slate-700">{email || 'your address'}</span>.
             </p>
           </div>
 

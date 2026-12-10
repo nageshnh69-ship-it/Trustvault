@@ -99,7 +99,7 @@ createdb trustvault
 createdb trustvault_test
 ```
 
-Email is optional locally. Without `SMTP_HOST`, verification and password-reset 6-digit codes are
+Email is optional locally. Without `SMTP_HOST`, verification and password-reset link/code are
 printed to the API console (`event: email.preview`) so the flows remain testable offline. Set the
 `SMTP_*` and `EMAIL_FROM` variables to deliver real mail (see
 [Environment variables](#environment-variables)).
@@ -162,7 +162,7 @@ and sign in. An administrator account is optional; if you seeded one, use its `A
 | `MAX_UPLOAD_BYTES` | `26214400` (25 MB) | Multer and validation limit. |
 | `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` | — | S3-compatible private storage. Required when `STORAGE_DRIVER=s3`. |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | — | Optional account created/promoted by `npm run db:seed`. Leave unset to run without an admin account. Password must be ≥ 12 chars. |
-| `SMTP_HOST` | — | SMTP server for verification and password-reset codes. When empty, codes are logged to the console (development only). |
+| `SMTP_HOST` | — | SMTP server for verification/reset emails. When empty, link/code is logged to the console (development only). |
 | `SMTP_PORT` | `587` | SMTP port. |
 | `SMTP_SECURE` | `false` | Use implicit TLS (`true` for port 465). |
 | `SMTP_USER`, `SMTP_PASS` | — | SMTP credentials, if the provider requires them. |
@@ -255,7 +255,7 @@ All endpoints are JSON unless noted. Authentication is a cookie; there are no be
 | `POST` | `/api/auth/verify-email` | `{email,code}`. Marks the address verified and consumes the code. |
 | `POST` | `/api/auth/resend-verification` | `{email}`. Generic response; issues a new code only for unverified accounts. |
 
-Verification and reset emails contain a 6-digit code that is entered on the SPA route
+Reset emails contain a one-click link to `/reset-password` (with a prefilled 6-digit code) and verification emails contain a 6-digit code. The SPA routes are
 `/verify-email` or `/reset-password?email=…`. Only a bcrypt hash of each code is stored. Codes expire
 after 10 minutes, allow at most 5 attempts, and are marked used inside the same transaction that
 changes the account.

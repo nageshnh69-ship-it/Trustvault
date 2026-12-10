@@ -40,8 +40,7 @@ export default function ForgotPasswordPage() {
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-700">Account recovery</p>
             <h1 className="mt-2 text-2xl font-bold tracking-tight text-ink-950">Reset your password</h1>
             <p className="mt-2 text-sm text-slate-500">
-              Enter your email and we&apos;ll send a 6-digit code. The code expires in 10 minutes and can be
-              used only once.
+              Enter your email and we&apos;ll send a password reset link (and a backup code). The link/code expires in 10 minutes and can be used only once.
             </p>
           </div>
 

@@ -6,7 +6,7 @@ let transporterPromise = null;
 
 /**
  * In test (and console-preview) mode the generated message is kept in memory so
- * the test-suite can follow the real one-time link without contacting a mail
+ * the test-suite can follow the real one-time code without contacting a mail
  * server. This is never used to deliver mail in production.
  */
 const outbox = [];
@@ -42,9 +42,21 @@ async function getTransporter() {
                 pass: config.email.smtpPass,
               }
             : undefined,
+        // Fail fast with a clear error instead of hanging (common on Render when
+        // the port/secure combo is wrong, e.g. 587 with secure=true).
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
       });
+
+      // Verify the connection once at startup/use so misconfig is visible in logs.
+      await transport.verify();
       return transport;
-    })();
+    })().catch((error) => {
+      // Allow a later attempt after a transient/config fix.
+      transporterPromise = null;
+      throw error;
+    });
   }
   return transporterPromise;
 }
@@ -64,7 +76,9 @@ async function sendMail({ to, subject, text, html }) {
     // In production a missing SMTP configuration must never cause the token to
     // be written to logs. Fail (the HTTP response stays generic) instead.
     if (config.isProduction) {
-      throw new Error('SMTP is not configured; email delivery is unavailable');
+      throw new Error(
+        'SMTP is not configured. Set SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, EMAIL_FROM in Render Environment.'
+      );
     }
     const preview = {
       delivered: false,
@@ -76,7 +90,7 @@ async function sendMail({ to, subject, text, html }) {
       at: new Date().toISOString(),
     };
     recordPreview(preview);
-    // Development fallback: expose the actionable link in server logs.
+    // Development fallback: expose the actionable code in server logs.
     // Never use this mode for real production email delivery.
     if (!config.isTest) {
       // eslint-disable-next-line no-console
@@ -93,25 +107,40 @@ async function sendMail({ to, subject, text, html }) {
     return { delivered: false, transport: 'console' };
   }
 
-  await transporter.sendMail({
+  const info = await transporter.sendMail({
     from: config.email.from,
     to,
     subject,
     text,
     html,
   });
-  return { delivered: true, transport: 'smtp' };
+  // eslint-disable-next-line no-console
+  console.log(
+    JSON.stringify({
+      level: 'info',
+      event: 'email.sent',
+      to,
+      subject,
+      messageId: info && info.messageId ? info.messageId : null,
+    })
+  );
+  return { delivered: true, transport: 'smtp', messageId: info && info.messageId };
 }
 
-async function sendPasswordResetEmail({ to, name, code }) {
+async function sendPasswordResetEmail({ to, name, code, resetUrl }) {
   const safeName = escapeHtml(name || 'there');
   const safeCode = escapeHtml(code);
-  const subject = 'Your TrustVault password reset code';
+  const safeResetUrl = resetUrl ? escapeHtml(resetUrl) : '';
+  const subject = 'Reset your TrustVault password';
   const text = [
     `Hi ${name || 'there'},`,
     '',
     'We received a request to reset your TrustVault password.',
-    'Enter this 6-digit code in the app to choose a new password:',
+    resetUrl ? 'Open this link to reset your password:' : 'Enter this 6-digit code to reset your password:',
+    '',
+    resetUrl ? `    ${resetUrl}` : `    ${code}`,
+    '',
+    'Your 6-digit reset code (enter this on the reset page):',
     '',
     `    ${code}`,
     '',
@@ -123,8 +152,11 @@ async function sendPasswordResetEmail({ to, name, code }) {
     <div style="font-family:Inter,Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a">
       <h2 style="margin:0 0 12px;color:#08111f">Reset your TrustVault password</h2>
       <p style="margin:0 0 16px;line-height:1.6">Hi ${safeName},</p>
-      <p style="margin:0 0 16px;line-height:1.6">We received a request to reset your TrustVault password. Enter this code in the app:</p>
-      <p style="margin:24px 0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:34px;font-weight:700;letter-spacing:0.28em;color:#047857">${safeCode}</p>
+      <p style="margin:0 0 16px;line-height:1.6">We received a request to reset your TrustVault password. Use the button below, or enter the code in the app.</p>
+      ${safeResetUrl ? `<p style="margin:24px 0"><a href="${safeResetUrl}" style="display:inline-block;background:#047857;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:600">Reset password</a></p>
+      <p style="margin:0 0 16px;line-height:1.6;font-size:13px;color:#475569">If the button does not work, open this link:<br><a href="${safeResetUrl}" style="color:#047857;word-break:break-all">${safeResetUrl}</a></p>` : ''}
+      <p style="margin:0 0 8px;line-height:1.6;font-size:14px;color:#475569">Your 6-digit reset code:</p>
+      <p style="margin:0 0 24px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:34px;font-weight:700;letter-spacing:0.28em;color:#047857">${safeCode}</p>
       <p style="margin:0 0 12px;line-height:1.6;font-size:14px;color:#475569">The code expires in 10 minutes, can be used only once, and allows 5 attempts.</p>
       <p style="margin:24px 0 0;line-height:1.6;font-size:13px;color:#64748b">If you did not request this, you can ignore this email. Your password will remain unchanged.</p>
     </div>

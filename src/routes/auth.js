@@ -33,6 +33,11 @@ const {
 } = require('../services/auth');
 const { ACTIONS, appendAudit } = require('../services/audit');
 const { sendPasswordResetEmail, sendVerificationEmail } = require('../services/mailer');
+
+function appUrl(pathname) {
+  const base = (config.appOrigin || '').replace(/\/+$/, '');
+  return `${base}${pathname.startsWith('/') ? pathname : `/${pathname}`}`;
+}
 const { requireAuth } = require('../middleware/security');
 
 const router = express.Router();
@@ -87,16 +92,24 @@ router.post(
     });
 
     // Send after commit so a mail failure does not roll back account creation.
-    try {
-      await sendVerificationEmail({
-        to: result.user.email,
-        name: result.user.name,
-        code: result.verificationCode,
-      });
-    } catch (error) {
+    // Do not block the HTTP response on SMTP; log failures for diagnosis.
+    const delivery = sendVerificationEmail({
+      to: result.user.email,
+      name: result.user.name,
+      code: result.verificationCode,
+    }).catch((error) => {
       // eslint-disable-next-line no-console
-      console.error(JSON.stringify({ level: 'error', message: 'Verification email failed', error: error.message }));
-    }
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          message: 'Verification email failed',
+          error: error.message,
+          code: error.code || null,
+          command: error.command || null,
+        })
+      );
+    });
+    if (config.isTest) await delivery;
 
     if (result.sessionToken) setSessionCookie(res, result.sessionToken);
     res.status(201).json({
@@ -160,7 +173,7 @@ router.post(
 
     // Always return the same response to avoid account enumeration.
     const generic = {
-      message: 'If an account with that email exists, a password reset code has been sent.',
+      message: 'If an account with that email exists, a password reset link has been sent.',
     };
 
     if (!user) {
@@ -186,9 +199,18 @@ router.post(
 
     // Do not await SMTP in production: the response time should not reveal
     // whether the address exists. Tests await so the in-memory outbox is ready.
-    const delivery = sendPasswordResetEmail({ to: user.email, name: user.name, code }).catch((error) => {
+    const resetUrl = `${appUrl('/reset-password')}?email=${encodeURIComponent(user.email)}&code=${encodeURIComponent(code)}`;
+    const delivery = sendPasswordResetEmail({ to: user.email, name: user.name, code, resetUrl }).catch((error) => {
       // eslint-disable-next-line no-console
-      console.error(JSON.stringify({ level: 'error', message: 'Password reset email failed', error: error.message }));
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          message: 'Password reset email failed',
+          error: error.message,
+          code: error.code || null,
+          command: error.command || null,
+        })
+      );
     });
     if (config.isTest) await delivery;
 
@@ -314,7 +336,15 @@ router.post(
 
     const delivery = sendVerificationEmail({ to: user.email, name: user.name, code }).catch((error) => {
       // eslint-disable-next-line no-console
-      console.error(JSON.stringify({ level: 'error', message: 'Verification email failed', error: error.message }));
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          message: 'Verification email failed',
+          error: error.message,
+          code: error.code || null,
+          command: error.command || null,
+        })
+      );
     });
     if (config.isTest) await delivery;
 

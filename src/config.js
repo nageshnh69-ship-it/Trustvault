@@ -84,7 +84,8 @@ const config = {
     // This keeps local development and automated tests fully functional without external mail.
     smtpHost: process.env.SMTP_HOST || '',
     smtpPort: int(process.env.SMTP_PORT, 587),
-    smtpSecure: bool(process.env.SMTP_SECURE, false),
+    // Default to implicit TLS on port 465; STARTTLS/upgrade on 587.
+    smtpSecure: process.env.SMTP_SECURE === undefined ? int(process.env.SMTP_PORT, 587) === 465 : bool(process.env.SMTP_SECURE, false),
     smtpUser: process.env.SMTP_USER || '',
     smtpPass: process.env.SMTP_PASS || '',
     from: process.env.EMAIL_FROM || 'TrustVault <no-reply@trustvault.local>',

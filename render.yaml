@@ -61,22 +61,28 @@ services:
       - key: S3_FORCE_PATH_STYLE
         value: 'false'
 
-      # --- Outbound email (password reset / verification) --------------------
-      # Without SMTP_HOST the reset and verification codes are only written to
-      # the service logs. Configure a real provider before relying on them.
-      # Override these in the Render dashboard to enable real mail delivery.
+      # --- Outbound email (REQUIRED for forgot-password to work) --------------
+      # Set these in Render Dashboard -> Environment (do NOT commit real secrets).
+      # Brevo example:
+      #   SMTP_HOST=smtp-relay.brevo.com
+      #   SMTP_PORT=587
+      #   SMTP_SECURE=false
+      #   SMTP_USER=<your Brevo SMTP login>
+      #   SMTP_PASS=<your Brevo SMTP key>
+      #   EMAIL_FROM=TrustVault <your-verified-sender@yourdomain.com>
+      # Use port 465 with SMTP_SECURE=true if needed.
       - key: SMTP_HOST
-        value: ''
+        sync: false
       - key: SMTP_PORT
         value: '587'
       - key: SMTP_SECURE
         value: 'false'
       - key: SMTP_USER
-        value: ''
+        sync: false
       - key: SMTP_PASS
-        value: ''
+        sync: false
       - key: EMAIL_FROM
-        value: TrustVault <no-reply@trustvault.local>
+        sync: false
       - key: REQUIRE_EMAIL_VERIFICATION
         value: 'false'
 
