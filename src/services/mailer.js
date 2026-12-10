@@ -70,14 +70,65 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+function parseFrom(value) {
+  const raw = String(value || '').trim();
+  const match = raw.match(/^(.*)<([^>]+)>$/);
+  if (match) {
+    const name = match[1].trim().replace(/^"|"$/g, '');
+    const email = match[2].trim();
+    return name ? { name, email } : { email };
+  }
+  return { email: raw };
+}
+
+async function sendViaBrevo({ to, subject, text, html }) {
+  const sender = parseFrom(config.email.from);
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      'api-key': config.email.brevoApiKey,
+    },
+    body: JSON.stringify({
+      sender,
+      to: [{ email: to }],
+      subject,
+      textContent: text,
+      htmlContent: html,
+    }),
+  });
+
+  const bodyText = await res.text().catch(() => '');
+  let body = null;
+  try { body = bodyText ? JSON.parse(bodyText) : null; } catch { body = bodyText; }
+
+  if (!res.ok) {
+    const detail = body && body.message ? body.message : (bodyText || res.statusText);
+    throw new Error(`Brevo API ${res.status}: ${detail}`);
+  }
+
+  const messageId = body && body.messageId ? body.messageId : null;
+  // eslint-disable-next-line no-console
+  console.log(
+    JSON.stringify({ level: 'info', event: 'email.sent', provider: 'brevo-api', to, subject, messageId })
+  );
+  return { delivered: true, transport: 'brevo-api', messageId };
+}
+
 async function sendMail({ to, subject, text, html }) {
+  // Preferred: Brevo HTTPS API (works on Render; avoids SMTP port timeouts).
+  if (config.email.brevoApiKey) {
+    return sendViaBrevo({ to, subject, text, html });
+  }
+
   const transporter = await getTransporter();
   if (!transporter) {
-    // In production a missing SMTP configuration must never cause the token to
+    // In production a missing mail configuration must never cause the token to
     // be written to logs. Fail (the HTTP response stays generic) instead.
     if (config.isProduction) {
       throw new Error(
-        'SMTP is not configured. Set SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, EMAIL_FROM in Render Environment.'
+        'Email is not configured. Set BREVO_API_KEY and EMAIL_FROM in Render Environment (recommended), or set SMTP_HOST/SMTP_PORT/SMTP_SECURE/SMTP_USER/SMTP_PASS.'
       );
     }
     const preview = {
@@ -119,6 +170,7 @@ async function sendMail({ to, subject, text, html }) {
     JSON.stringify({
       level: 'info',
       event: 'email.sent',
+      provider: 'smtp',
       to,
       subject,
       messageId: info && info.messageId ? info.messageId : null,

@@ -191,7 +191,7 @@ describe('Email verification and password reset', () => {
     expect(unknown.body.message).toBe(res.body.message);
   });
 
-  test('production never writes reset codes to logs when SMTP is missing', async () => {
+  test('production never writes reset codes to logs when email is not configured', async () => {
     const config = require('../src/config');
     const { sendPasswordResetEmail } = require('../src/services/mailer');
     const original = config.isProduction;
@@ -199,7 +199,7 @@ describe('Email verification and password reset', () => {
     try {
       await expect(
         sendPasswordResetEmail({ to: 'someone@example.com', name: 'Someone', code: '123456' })
-      ).rejects.toThrow(/SMTP/i);
+      ).rejects.toThrow(/not configured/i);
       expect(getOutbox()).toHaveLength(0);
     } finally {
       config.isProduction = original;

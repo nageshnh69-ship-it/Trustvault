@@ -63,14 +63,14 @@ services:
 
       # --- Outbound email (REQUIRED for forgot-password to work) --------------
       # Set these in Render Dashboard -> Environment (do NOT commit real secrets).
-      # Brevo example:
-      #   SMTP_HOST=smtp-relay.brevo.com
-      #   SMTP_PORT=587
-      #   SMTP_SECURE=false
-      #   SMTP_USER=<your Brevo SMTP login>
-      #   SMTP_PASS=<your Brevo SMTP key>
+      # Recommended (Brevo API key, HTTPS - avoids SMTP timeouts on Render):
+      #   BREVO_API_KEY=<your Brevo API key xkeysib-...>
       #   EMAIL_FROM=TrustVault <your-verified-sender@yourdomain.com>
-      # Use port 465 with SMTP_SECURE=true if needed.
+      # Or Brevo SMTP:
+      #   SMTP_HOST=smtp-relay.brevo.com  SMTP_PORT=587  SMTP_SECURE=false
+      #   SMTP_USER=<Brevo SMTP login>     SMTP_PASS=<Brevo SMTP key xsmtpsib-...>
+      - key: BREVO_API_KEY
+        sync: false
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT

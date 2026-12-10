@@ -80,8 +80,10 @@ const config = {
     name: process.env.ADMIN_NAME || 'TrustVault Admin',
   },
   email: {
-    // When SMTP is not configured, reset/verification codes are logged to the server console.
-    // This keeps local development and automated tests fully functional without external mail.
+    // Preferred for Brevo: set BREVO_API_KEY (HTTPS, no SMTP ports/timeouts).
+    // Otherwise configure SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASS.
+    // When neither is configured, codes/links are logged to the server console (dev only).
+    brevoApiKey: process.env.BREVO_API_KEY || '',
     smtpHost: process.env.SMTP_HOST || '',
     smtpPort: int(process.env.SMTP_PORT, 587),
     // Default to implicit TLS on port 465; STARTTLS/upgrade on 587.
